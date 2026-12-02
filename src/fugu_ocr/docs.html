@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fugu OCR service</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 20px; } h2 { font-size: 15px; margin-top: 28px; }
+code, pre { font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+pre { padding: 10px 12px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 4px; overflow-x: auto; }
+table { border-collapse: collapse; } td { padding: 3px 14px 3px 0; vertical-align: top; }
+</style></head><body>
+<h1>Fugu OCR service</h1>
+<p>Send a PDF, get its pages back as JSON: the text of each page and a box for every line. The full description is in
+<a href="/openapi.yaml">/openapi.yaml</a>. If the service was started with a token, add
+<code>-H "Authorization: Bearer $FUGU_OCR_TOKEN"</code> to the <code>/v1</code> calls.</p>
+
+<h2>Read a PDF and wait for the result</h2>
+<pre>curl -s --data-binary @statement.pdf <span class="o"></span>/v1/read</pre>
+<p>Answers <code>{"id", "status": "done", "pages": [...]}</code>. Status 422 with <code>"status": "failed"</code> and an
+<code>"error"</code> if the PDF cannot be read. Status 202 if it is not ready within <code>?timeout=</code> seconds (default 60):
+ask for the result later, as below.</p>
+
+<h2>Queue a PDF, ask for the result later</h2>
+<pre>curl -s -F file=@statement.pdf <span class="o"></span>/v1/documents          # {"id": "...", "status": "queued"}
+curl -s <span class="o"></span>/v1/documents/&lt;id&gt;                         # status: queued, reading, done or failed</pre>
+
+<h2>Endpoints</h2>
+<table>
+<tr><td><code>POST /v1/read</code></td><td>the PDF as the body (or a form file): read it and wait</td></tr>
+<tr><td><code>POST /v1/documents</code></td><td>the same body: queue it and return at once</td></tr>
+<tr><td><code>GET /v1/documents/{id}</code></td><td>the document's status and, when done, its pages</td></tr>
+<tr><td><code>GET /healthz</code></td><td>whether the reader is running</td></tr>
+<tr><td><code>GET /openapi.yaml</code></td><td>the description of this API</td></tr>
+</table>
+
+<h2>A page</h2>
+<pre>{"page": 1,
+ "text": "the page's text, lines separated by \n",
+ "lines": [{"text": "Revenue", "conf": 0.99, "box": [72.0, 147.8, 111.7, 158.1]}, ...],
+ "path": "text_layer" or "ocr"        (only when the service uses the PDF's own text where it checks out)}</pre>
+<p>Boxes are x0, y0, x1, y1 in PDF points from the top-left corner of the page. The reader and its options are fixed when the
+service starts.</p>
+<script>for (const e of document.querySelectorAll(".o")) e.textContent = location.origin;</script>
+</body></html>

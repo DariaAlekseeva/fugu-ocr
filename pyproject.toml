@@ -5,7 +5,16 @@ description = "OCR for PDFs and scans, built for financial documents. Small enou
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE.md" }
-dependencies = ["torch", "numpy", "pillow", "numba", "pypdfium2", "scipy", "onnxruntime"]
+# Lower bounds: the oldest set the test suite was run with. Upper bounds: just above the newest set it was run with.
+dependencies = [
+    "torch>=2.6,<2.16",
+    "numpy>=2.0,<2.6",
+    "pillow>=10.4,<14",
+    "numba>=0.61,<0.69",
+    "pypdfium2>=4.30.1,<6",
+    "scipy>=1.14,<1.19",
+    "onnxruntime>=1.20,<1.33",
+]
 
 [project.urls]
 Homepage = "https://github.com/fugu-ai/fugu-ocr"
@@ -23,3 +32,15 @@ packages = ["src/fugu_ocr"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# When uv installs this project from source (uvx --from git+..., uv tool install git+..., uv sync), torch comes from
+# PyTorch's CPU index on Linux, so a first run does not download the CUDA libraries. For a GPU on Linux add --no-sources:
+#   uv tool install --no-sources git+https://github.com/fugu-ai/fugu-ocr
+# pip ignores this table and takes torch from PyPI.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

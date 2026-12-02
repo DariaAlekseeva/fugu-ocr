@@ -2,7 +2,7 @@
 #
 #   CPU (default):  docker build -t fugu-ocr .
 #   GPU (CUDA):     docker build -t fugu-ocr:gpu --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124 \
-#                       --build-arg SERVE_ARGS="--gpu-mem-cap 4" .
+#                       --build-arg SERVE_ARGS="--reader full --gpu-mem-cap 4" .
 #   Weights inside the image instead of a download at first start:  --build-arg BAKE_WEIGHTS=small   (or full, all)
 #
 #   docker run -p 8000:8000 -e FUGU_OCR_TOKEN=<secret> -v fugu-ocr-data:/data fugu-ocr

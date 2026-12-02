@@ -37,4 +37,4 @@ def api():
     # --gpu-mem-cap 4: each reader process may hold at most 4 GiB of GPU memory; a page that needs more fails with a
     # message that names the option. Drop it if you see that.
     # On a GPU the daemon compiles the reader at start (a minute or two); add "--no-compile" to skip that.
-    subprocess.Popen(["fugu-ocr", "serve", "--host", "0.0.0.0", "--port", "8000", "--gpu-mem-cap", "4"])
+    subprocess.Popen(["fugu-ocr", "serve", "--host", "0.0.0.0", "--port", "8000", "--reader", "full", "--gpu-mem-cap", "4"])

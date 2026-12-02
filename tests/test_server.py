@@ -4,12 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from conftest import FUGU, MAX_MB, READER, call, start_server
+from pdfs import SAMPLE, make_pdf
 
 
 def wait_done(base, doc):
     for _ in range(1200):
         status, body = call(base, "GET", f"/v1/documents/{doc}")
-        if status != 200 or body["status"] != "queued":
+        if status != 200 or body["status"] not in ("queued", "reading"):
             return status, body
         time.sleep(0.05)
     raise AssertionError("still queued after 60 s")
@@ -71,11 +72,11 @@ def test_unknown_document_id_is_404(server):
 def test_sigterm_stops_the_reader_process_too(tmp_path):
     spool = tmp_path / "spool"
     proc, _ = start_server("--spool", str(spool))
-    if str(spool) not in subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout:
+    if str(spool) not in subprocess.run(["ps", "-axww", "-o", "command"], capture_output=True, text=True).stdout:
         raise RuntimeError("the reader process is not visible to ps, so this test cannot tell whether it stopped")
     proc.send_signal(signal.SIGTERM)
     proc.wait(120)
-    readers = [line for line in subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout.splitlines() if str(spool) in line]
+    readers = [line for line in subprocess.run(["ps", "-axww", "-o", "command"], capture_output=True, text=True).stdout.splitlines() if str(spool) in line]
     assert readers == []
 
 
@@ -83,3 +84,31 @@ def test_public_address_without_a_token_is_refused():
     env = {k: v for k, v in os.environ.items() if k != "FUGU_OCR_TOKEN"}
     done = subprocess.run(FUGU + ["serve", "--host", "0.0.0.0", "--port", "0"], env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode != 0 and "without a token" in done.stderr
+
+
+def test_a_document_the_reader_has_taken_is_reported_as_reading(server):
+    """A client that shows progress must be able to tell waiting in the queue from being read."""
+    _, queued = call(server, "POST", "/v1/documents", make_pdf([SAMPLE] * 6))
+    seen = set()
+    for _ in range(3000):
+        _, body = call(server, "GET", f"/v1/documents/{queued['id']}")
+        seen.add(body["status"])
+        if body["status"] in ("done", "failed"):
+            break
+        time.sleep(0.02)
+    assert "reading" in seen
+
+
+def test_the_api_description_is_served_without_a_token(server):
+    import urllib.request
+    from fugu_ocr import server as module
+    with urllib.request.urlopen(server + "/openapi.yaml", timeout=30) as r:
+        served = r.read()
+    assert served == (module.HERE / "openapi.yaml").read_bytes()
+
+
+def test_the_docs_page_needs_nothing_from_another_site(server):
+    import re, urllib.request
+    with urllib.request.urlopen(server + "/docs", timeout=30) as r:
+        page = r.read().decode()
+    assert re.findall(r"""(?:src|href)=["'](?:https?:)?//[^"']+""", page) == []

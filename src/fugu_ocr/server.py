@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, cli, weights
 
 ID = re.compile(r"[0-9a-f]{32}")
+PENDING = re.compile(rb'"status": "(queued|reading)"')
+HERE = Path(__file__).resolve().parent
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -55,7 +57,9 @@ class Service:
                 return json.dumps({"id": doc, "status": "failed", "error": err["error"], "page": err["page"]}).encode()
             except FileNotFoundError:
                 pass
-            if (self.spool / "in" / f"{doc}.pdf").exists() or any((self.spool / "work").glob(f"*/{doc}.pdf")):
+            if any((self.spool / "work").glob(f"*/{doc}.pdf")):
+                return json.dumps({"id": doc, "status": "reading"}).encode()
+            if (self.spool / "in" / f"{doc}.pdf").exists():
                 return json.dumps({"id": doc, "status": "queued"}).encode()
         return None
 
@@ -63,7 +67,7 @@ class Service:
         end = time.monotonic() + timeout
         while True:
             body = self.get(doc)
-            if body is None or b'"status": "queued"' not in body[:80] or time.monotonic() > end or not self.alive():
+            if body is None or not PENDING.search(body[:80]) or time.monotonic() > end or not self.alive():
                 return body
             time.sleep(0.05)
 
@@ -104,11 +108,11 @@ class Handler(BaseHTTPRequestHandler):
     server_version = f"fugu-ocr/{__version__}"
     protocol_version = "HTTP/1.1"
 
-    def reply(self, status, body):
-        if not isinstance(body, bytes):
+    def reply(self, status, body, content_type="application/json"):
+        if not isinstance(body, bytes):  # a dict
             body = json.dumps(body).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         if self.command == "POST" and status in (400, 401, 404, 411, 413):
             self.send_header("Connection", "close"); self.close_connection = True  # the request body was not read
@@ -127,6 +131,10 @@ class Handler(BaseHTTPRequestHandler):
         service = self.server.service
         if path == "/healthz":  # no token: it tells a load balancer only whether the reader process is running
             return self.reply(200, {"status": "ok"}) if service.alive() else self.reply(503, {"status": "reader stopped"})
+        if path == "/openapi.yaml":  # the description of this API and a page about it: public, like /healthz
+            return self.reply(200, (HERE / "openapi.yaml").read_bytes(), "application/yaml")
+        if path in ("/", "/docs"):
+            return self.reply(200, (HERE / "docs.html").read_bytes(), "text/html; charset=utf-8")
         if not self.authorised():
             return
         m = re.fullmatch(r"/v1/documents/([0-9a-f]{32})", path)
@@ -162,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "timeout must be a number of seconds"})
         body = self.server.service.wait(doc, timeout)
         head = body[:80]  # 202: not ready in time, ask GET /v1/documents/{id} later; 422: the document could not be read
-        return self.reply(202 if b'"status": "queued"' in head else 422 if b'"status": "failed"' in head else 200, body)
+        return self.reply(202 if PENDING.search(head) else 422 if b'"status": "failed"' in head else 200, body)
 
     def log_message(self, fmt, *args):
         if not self.server.quiet:
@@ -175,7 +183,7 @@ class Server(ThreadingHTTPServer):
 
 def main(argv):
     p = argparse.ArgumentParser(prog="fugu-ocr serve", allow_abbrev=False, description=
-        "HTTP service: POST /v1/documents, GET /v1/documents/{id}, POST /v1/read, GET /healthz. Options this command "
+        "HTTP service: POST /v1/documents, GET /v1/documents/{id}, POST /v1/read, GET /healthz, /docs, /openapi.yaml. Options this command "
         "does not know go to the reader (for example --reader strip --device cpu); they apply to every request.")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
@@ -190,8 +198,7 @@ def main(argv):
     token = os.environ.get(o.token_env, "")
     if o.host not in LOOPBACK and not token:
         sys.exit(f"fugu-ocr serve: refusing to listen on {o.host} without a token: set {o.token_env}, or use --host 127.0.0.1")
-    if o.quick:
-        reader_args += cli.quick_args()
+    reader_args = cli.choose(reader_args, o.quick)
     cli.warn_unknown(reader_args)
 
     def on_signal(sig, frame):

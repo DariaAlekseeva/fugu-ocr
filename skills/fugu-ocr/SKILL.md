@@ -18,7 +18,14 @@ this machine; no document leaves it.
 
 It needs `uv`. If `fugu-ocr` is not installed, put `uvx --from git+https://github.com/fugu-ai/fugu-ocr` in front of each command.
 
-Clean, born-digital PDF, on a CPU (start here; under a second a page):
+Start here. With no reader named, it uses the full reader if the machine has a GPU and the quick path if not, and
+says which on standard error:
+
+```bash
+fugu-ocr report.pdf --json out.jsonl
+```
+
+Clean, born-digital PDF, on a CPU whatever the machine has (under a second a page):
 
 ```bash
 fugu-ocr quick report.pdf --json out.jsonl
@@ -28,15 +35,17 @@ Scans, photographs of pages, receipts, or any page where the exact figures matte
 11 s a page on a CPU, so limit the pages there):
 
 ```bash
-fugu-ocr report.pdf --pages 1-5 --json out.jsonl
+fugu-ocr report.pdf --reader full --pages 1-5 --json out.jsonl
 ```
 
 Useful options: `--pages A-B` (counted from 1), `--threads N`, `--device cuda|mps|cpu`, `--layout` (full reader only:
-adds `blocks` labelled heading, text, table, ... in reading order). Put the PDF before or after the options.
+adds `blocks` labelled heading, text, table, ... in reading order), `--format markdown` (full reader only: headings,
+paragraphs and tables as Markdown on standard output), `--html out.html` (one file showing each page with the boxes
+of the lines read, for a person to check). Put the PDF before or after the options.
 `fugu-ocr --reader-help` prints every option. The first run downloads weights (about 8 MB for `quick`, about 150 MB for the
 full reader).
 
-Many documents: start `fugu-ocr serve --quick` once (or `fugu-ocr serve` for the full reader) and POST each PDF, so the
+Many documents: start `fugu-ocr serve` once (`--quick` or `--reader full` to choose the reader) and POST each PDF, so the
 models load once:
 
 ```bash
@@ -46,7 +55,9 @@ curl -s --data-binary @report.pdf http://127.0.0.1:8000/v1/read
 ## Reading the output
 
 Standard output has a header line per page and then the page's text. Notes go to standard error. For anything beyond
-plain text, use `--json out.jsonl`: one JSON object per line, one line per page.
+plain text, use `--json out.jsonl`: one JSON object per line, one line per page. In the plain text a table's cells can come
+one per line, a column at a time: for tables use `--format markdown`, or put rows together yourself from the line boxes.
+From Python, `from fugu_ocr import read; pages = read("report.pdf")` returns the same records as a list.
 
 ```python
 import json
@@ -69,7 +80,7 @@ for page in map(json.loads, open("out.jsonl")):
 
 ## Quick path or full reader
 
-| | `fugu-ocr quick` | `fugu-ocr` (full reader) |
+| | `fugu-ocr quick` | `fugu-ocr --reader full` |
 |---|---|---|
 | Pages | Clean, born-digital | Scans, and pages whose figures must be exact |
 | Hardware | CPU | GPU (slow on a CPU) |

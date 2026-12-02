@@ -4,8 +4,7 @@ info:
   version: 0.1.0
   description: >
     The HTTP service started by `fugu-ocr serve`. Reader options (which reader, device, text layer) are set when the
-    service starts and apply to every request. If the service was started with a token, every endpoint except
-    /healthz needs `Authorization: Bearer <token>`.
+    service starts and apply to every request. If the service was started with a token, the /v1 endpoints need `Authorization: Bearer <token>`.
 servers:
   - url: http://127.0.0.1:8000
 security:
@@ -22,6 +21,22 @@ paths:
         "503":
           description: The reader process has stopped
           content: {application/json: {schema: {$ref: "#/components/schemas/Health"}}}
+  /openapi.yaml:
+    get:
+      summary: This description
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI description of the service
+          content: {application/yaml: {schema: {type: string}}}
+  /docs:
+    get:
+      summary: A page that lists the endpoints with examples
+      security: []
+      responses:
+        "200":
+          description: HTML
+          content: {text/html: {schema: {type: string}}}
   /v1/documents:
     post:
       summary: Queue a PDF and return at once
@@ -42,7 +57,7 @@ paths:
         - {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{32}$"}}
       responses:
         "200":
-          description: The document, whether queued, done or failed. Results are kept for 24 hours by default.
+          description: The document, whether queued, being read, done or failed. Results are kept for 24 hours by default.
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
@@ -60,7 +75,7 @@ paths:
           description: Done
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
         "202":
-          description: Not ready within the timeout; still queued. Ask GET /v1/documents/{id} later.
+          description: Not ready within the timeout (status queued or reading). Ask GET /v1/documents/{id} later.
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
         "422":
           description: The document could not be read (status "failed", with the cause)
@@ -103,7 +118,7 @@ components:
       required: [id, status]
       properties:
         id: {type: string, description: "Made by the service; 32 hexadecimal digits"}
-        status: {type: string, enum: [queued, done, failed]}
+        status: {type: string, enum: [queued, reading, done, failed], description: "queued: waiting; reading: the reader has taken it"}
         pages:
           description: Present when status is done. One record per page, exactly as `fugu-ocr <pdf> --json` writes them.
           type: array
