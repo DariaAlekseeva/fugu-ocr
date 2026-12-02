@@ -1,0 +1,134 @@
+openapi: 3.0.3
+info:
+  title: Fugu OCR
+  version: 0.1.0
+  description: >
+    The HTTP service started by `fugu-ocr serve`. Reader options (which reader, device, text layer) are set when the
+    service starts and apply to every request. If the service was started with a token, every endpoint except
+    /healthz needs `Authorization: Bearer <token>`.
+servers:
+  - url: http://127.0.0.1:8000
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      summary: Is the reader process running
+      security: []
+      responses:
+        "200":
+          description: Running
+          content: {application/json: {schema: {$ref: "#/components/schemas/Health"}}}
+        "503":
+          description: The reader process has stopped
+          content: {application/json: {schema: {$ref: "#/components/schemas/Health"}}}
+  /v1/documents:
+    post:
+      summary: Queue a PDF and return at once
+      requestBody: {$ref: "#/components/requestBodies/Pdf"}
+      responses:
+        "202":
+          description: Queued. Ask GET /v1/documents/{id} for the result.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}:
+    get:
+      summary: State of a document and, when it is done, its pages
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{32}$"}}
+      responses:
+        "200":
+          description: The document, whether queued, done or failed. Results are kept for 24 hours by default.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/read:
+    post:
+      summary: Read a PDF and wait for the result (for small files)
+      parameters:
+        - name: timeout
+          in: query
+          description: Seconds to wait before answering 202 (default 60, at most 3600)
+          schema: {type: number, default: 60}
+      requestBody: {$ref: "#/components/requestBodies/Pdf"}
+      responses:
+        "200":
+          description: Done
+          content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "202":
+          description: Not ready within the timeout; still queued. Ask GET /v1/documents/{id} later.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "422":
+          description: The document could not be read (status "failed", with the cause)
+          content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  requestBodies:
+    Pdf:
+      required: true
+      description: The PDF as the raw body, or as the file part of a form. Content-Length is required. Default size limit 50 MB.
+      content:
+        application/pdf: {schema: {type: string, format: binary}}
+        application/octet-stream: {schema: {type: string, format: binary}}
+        multipart/form-data:
+          schema:
+            type: object
+            required: [file]
+            properties:
+              file: {type: string, format: binary, description: "The PDF. Its file name is ignored."}
+  responses:
+    Error:
+      description: The request was refused
+      content:
+        application/json:
+          schema: {type: object, required: [error], properties: {error: {type: string}}}
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string}
+    Document:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string, description: "Made by the service; 32 hexadecimal digits"}
+        status: {type: string, enum: [queued, done, failed]}
+        pages:
+          description: Present when status is done. One record per page, exactly as `fugu-ocr <pdf> --json` writes them.
+          type: array
+          items: {$ref: "#/components/schemas/Page"}
+        error: {type: string, description: "Present when status is failed"}
+        page: {type: integer, nullable: true, description: "Present when status is failed: the page that failed, if one did"}
+    Page:
+      type: object
+      required: [page, text]
+      additionalProperties: true
+      properties:
+        page: {type: integer, description: "Counted from 1"}
+        text: {type: string}
+        path: {type: string, description: "With --text-layer only: text_layer, text_layer+pixels or ocr"}
+        path_reason: {type: string}
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              text: {type: string}
+              conf: {type: number}
+              box: {type: array, items: {type: number}, minItems: 4, maxItems: 4, description: "x0, y0, x1, y1 in PDF points from the top-left corner"}
+        chars:
+          description: Full reader only; boxes are estimates
+          type: array
+          items: {type: object, additionalProperties: true}

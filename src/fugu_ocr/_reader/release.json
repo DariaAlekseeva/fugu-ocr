@@ -1,0 +1,78 @@
+{
+ "release": "fugu-ocr-public-2026-12-02",
+ "text_layer": true,
+ "weights": {
+  "weights/cjJK.pt": {
+   "sha256": "1f711df5dd5754a279ff5d29da45add6a593ac70f9bcfd8ea8f46666c1e51867",
+   "size": 18949825
+  },
+  "weights/cjk_router.npz": {
+   "sha256": "49e5f8141992a411b48bc0d2bc12063250648822f69453c571f826dca4a2b7b8",
+   "size": 74706
+  },
+  "weights/layout_n2.pt": {
+   "sha256": "856a7b68ca5637a8bca9b2ce449c106f86214e671441cc87cab833c372e45444",
+   "size": 2373548
+  },
+  "weights/lbm3.head.onnx": {
+   "sha256": "69120649a810517aa43c59d09a9e346fbc90fe283d278f492bb2e36c03bb643f",
+   "size": 2566928
+  },
+  "weights/lbm3.pt": {
+   "sha256": "ff7c74d08fc6993501b7fd39afef088588ca53f4a54d34057ca79b9fc3a5c523",
+   "size": 30969833
+  },
+  "weights/lbm3.trunk.onnx": {
+   "sha256": "0c0eff7222a0a9d13c123c3b71ff8cb81866ae3ffa2b86a3231e340d9f94af02",
+   "size": 27920330
+  },
+  "weights/lbm4.head.onnx": {
+   "sha256": "7628bab0175a21a07bf63ae8d80266d224c4d7d496ed3e483b114f47c01b8ba9",
+   "size": 2628332
+  },
+  "weights/lbm4.pt": {
+   "sha256": "6c98123c2be2728395aae6bd4d355a7789c3f70f1105f7242b9f07b2fc47890c",
+   "size": 31078889
+  },
+  "weights/lbm4.trunk.onnx": {
+   "sha256": "97a22312d7119726d81421d85382f157751c2285f7e88d6aaa7e60d66abc907c",
+   "size": 27920330
+  },
+  "weights/order_n3_v4_prefilt.pt": {
+   "sha256": "c397e27273cac261f1603c46eead3125a3da154c0d0d3e72cc93452831759488",
+   "size": 4528
+  },
+  "weights/striprec_ht16_p2d_ctc_gt.onnx": {
+   "sha256": "1f17b55e5febbaff6e01102bde53ce79e4651d4c70b0fa27b59503e896e88084",
+   "size": 3912030
+  },
+  "weights/striprec_ht16_p2d_ctc_gt.pt": {
+   "sha256": "b1e4d500f8893aef3fd18a7239a2d29c7fe11bcbe95492d755facc0d918a8a3e",
+   "size": 3967497
+  },
+  "weights/striprec_ht16_p2f_masked_fbn.masked.onnx": {
+   "sha256": "18b96a51214ea27d983b0c2127520a617b6b90ad986c5a54ae162c3a723c8791",
+   "size": 3913091
+  },
+  "weights/striprec_ht16_p2f_masked_fbn.pt": {
+   "sha256": "ef1f3e566ad1233386995374f047f54bf79cf3176dff2a5fddce8bdf25e17e71",
+   "size": 3968145
+  },
+  "weights/tinyfinder_v1.onnx": {
+   "sha256": "eb8cd28a1a9d022070e89547d695e49cc1936372f5e8ddc4118e0f9dda615ccd",
+   "size": 242957
+  },
+  "weights/tinyfinder_v1.pt": {
+   "sha256": "5eaa131f584f32617e281d78e2b0cec2f6ed1b3c4af6ac9403bb2dd069430596",
+   "size": 281931
+  },
+  "weights/xk4.onnx": {
+   "sha256": "aed7d912613363c2845eb7e35d542add0c852ad7b94b689cb1dd1aa700b2625e",
+   "size": 27970817
+  },
+  "weights/xk4.pt": {
+   "sha256": "8c0d63bd6af29b832adf2a5e8dbf3c3f673291df3820a85d99d0af28416787d4",
+   "size": 28502935
+  }
+ }
+}
