@@ -1,5 +1,7 @@
 import glob, io, json, os, random, re, time, collections
-import numpy as np, torch
+import numpy as np
+try: import torch
+except ImportError: from notorch import torch
 from PIL import Image
 from charnet2 import CharNet2, augment, targets, loss_fn, cls_of, char_of, candidates, CHARS, STRIDE
 

@@ -1,4 +1,6 @@
-import math, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+import math, numpy as np
+try: import torch, torch.nn as nn, torch.nn.functional as F
+except ImportError: from notorch import torch, nn, F
 from PIL import Image
 
 MIN_CONF = 0.6
@@ -117,6 +119,7 @@ def teacher_grid(ls):
     return [(a, b, h, x0 - 0.25 * h, x1 + 0.25 * h, L.steps(h, x0, x1, 0.25 * h)) for a, b, h, x0, x1 in (l[:5] for l in ls)]
 
 def student_strips(pyr, G, ht=16, V=1.0):
+    if isinstance(pyr[0], np.ndarray): return _student_strips_np(pyr, G, ht, V)
     dev = pyr[0].device; Hs = int(round(2 * V * ht)); Tm = max(int(g[5]) for g in G); out = torch.zeros(len(G), 1, Hs, 2 * Tm, device=dev)
     u = torch.arange(2 * Tm, device=dev, dtype=torch.float32) + 0.5; v = torch.arange(Hs, device=dev, dtype=torch.float32) + 0.5 - Hs / 2
     by = {}
@@ -133,13 +136,57 @@ def student_strips(pyr, G, ht=16, V=1.0):
         for k, j in enumerate(js): out[j, 0, :, :2 * int(G[j][5])] = o[k, :, :2 * int(G[j][5])]
     return out
 
+_f = np.float32
+
+def halve(x):
+    return (x[0::2, 0::2] + x[0::2, 1::2] + x[1::2, 0::2] + x[1::2, 1::2]) / _f(4)
+
+def _sum4(e):
+    K = e.shape[-1]; a = np.zeros(e.shape[:-1] + (4,), _f); a[..., :min(K, 4)] = e[..., :4]
+    for i in range(4, K - K % 4, 4): a += e[..., i:i + 4]
+    if K > 4 and K % 4: a[..., :K % 4] += e[..., K - K % 4:]
+    return (a[..., 0] + a[..., 2]) + (a[..., 1] + a[..., 3])
+
+def _pool2(x):
+    H, W = x.shape; h, w = H // 2, W // 2; o = np.empty(((H + 1) // 2, (W + 1) // 2), _f); a = x[:2 * h:2]; b = x[1:2 * h:2]
+    o[:h, :w] = (a[:, :2 * w:2] + a[:, 1:2 * w:2] + b[:, :2 * w:2] + b[:, 1:2 * w:2]) / _f(4)
+    if W & 1: o[:h, w] = (a[:, W - 1] + b[:, W - 1]) / _f(2)
+    if H & 1:
+        o[h, :w] = (x[H - 1, :2 * w:2] + x[H - 1, 1:2 * w:2]) / _f(2)
+        if W & 1: o[h, w] = x[H - 1, W - 1]
+    return o
+
+def _grid_sample(src, gx, gy):
+    H, W = src.shape; x = (gx + _f(1)) * _f(W / 2) - _f(0.5); y = (gy + _f(1)) * _f(H / 2) - _f(0.5)
+    xw = np.floor(x); yn = np.floor(y); w = x - xw; e = _f(1) - w; n = y - yn; s = _f(1) - n; ix = xw.astype(np.int64); iy = yn.astype(np.int64)
+    def at(yy, xx):
+        return np.where((xx >= 0) & (xx < W) & (yy >= 0) & (yy < H), src[np.clip(yy, 0, H - 1), np.clip(xx, 0, W - 1)], _f(0))
+    return at(iy, ix) * (s * e) + at(iy, ix + 1) * (s * w) + at(iy + 1, ix) * (n * e) + at(iy + 1, ix + 1) * (n * w)
+
+def _student_strips_np(pyr, G, ht, V):
+    Hs = int(round(2 * V * ht)); Tm = max(int(g[5]) for g in G); out = np.zeros((len(G), 1, Hs, 2 * Tm), _f)
+    u = np.arange(2 * Tm, dtype=_f) + _f(0.5); v = np.arange(Hs, dtype=_f) + _f(0.5) - _f(Hs / 2)
+    for j, (a, b, h, x0p, x1p, T) in enumerate(G):
+        f = ht / h; L = 0; T = int(T)
+        while f * 2 ** L < 0.5 and L < len(pyr) - 1: L += 1
+        H, W = pyr[L].shape; xs = _f(x0p) + u[:2 * T] * _f(x1p - x0p) / _f(2 * T); ys = _f(a) + _f(b) * xs[None, :] + v[:, None] * _f(h) / _f(ht)
+        gx = xs / _f(2 ** L) * _f(2) / _f(W) - _f(1); gy = ys / _f(2 ** L) * _f(2) / _f(H) - _f(1)
+        out[j, 0, :, :2 * T] = _grid_sample(pyr[L], np.broadcast_to(gx[None, :], gy.shape), gy)
+    return out
+
 def pyramid(img, dev, levels=4):
+    if dev is None:
+        p = [_f(1) - np.asarray(img).astype(_f) / _f(255)]
+        for _ in range(levels - 1): p.append(_pool2(p[-1]))
+        return p
     x = (1 - torch.from_numpy(np.ascontiguousarray(img)).to(dev).float() / 255)[None, None]; p = [x]
     for _ in range(levels - 1): p.append(F.avg_pool2d(p[-1], 2, ceil_mode=True))
     return p
 
 def decode_steps(lg, T, NCLS, text_of, sb=1.0):
-    lf = lg.float().clone(); lf[..., NCLS] += sb; pr = lf.softmax(-1).max(-1)[0].cpu().numpy(); k = lf.argmax(-1).cpu().numpy(); out = []
+    if isinstance(lg, np.ndarray):
+        lf = lg.astype(_f); lf[..., NCLS] += _f(sb); k = lf.argmax(-1); pr = _f(1) / _sum4(np.exp(lf - lf.max(-1, keepdims=True))); out = []
+    else: lf = lg.float().clone(); lf[..., NCLS] += sb; pr = lf.softmax(-1).max(-1)[0].cpu().numpy(); k = lf.argmax(-1).cpu().numpy(); out = []
     for r, p, t in zip(k, pr, T):
         r = r[:t]; runs = []
         for j in np.nonzero(r != 0)[0]:

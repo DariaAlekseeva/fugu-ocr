@@ -37,7 +37,7 @@ def small_reader_files():
     source = os.environ.get("FUGU_OCR_WEIGHTS")
     if not source:
         pytest.skip("needs FUGU_OCR_WEIGHTS=<folder> as the source of the files to serve")
-    return [Path(source) / Path(n).name for n in weights.needed(["--reader", "strip"])]
+    return [Path(source) / Path(n).name for n in weights.needed(["--reader", "strip", "--device", "cpu"])]
 
 
 def test_downloaded_weights_read_a_pdf(tmp_path, weight_host):

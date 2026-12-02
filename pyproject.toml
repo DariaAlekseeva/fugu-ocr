@@ -6,14 +6,20 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE.md" }
 # Lower bounds: the oldest set the test suite was run with. Upper bounds: just above the newest set it was run with.
+# The base install is the quick path (the small reader on a CPU) and needs no PyTorch.
 dependencies = [
-    "torch>=2.6,<2.16",
     "numpy>=2.0,<2.6",
     "pillow>=10.4,<14",
-    "numba>=0.61,<0.69",
     "pypdfium2>=4.30.1,<6",
     "scipy>=1.14,<1.19",
     "onnxruntime>=1.20,<1.33",
+]
+
+[project.optional-dependencies]
+# The full reader, GPUs, --layout and --format markdown. numba only makes some of its loops faster.
+full = [
+    "torch>=2.6,<2.16",
+    "numba>=0.61,<0.69",
 ]
 
 [project.urls]
@@ -33,9 +39,9 @@ packages = ["src/fugu_ocr"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# When uv installs this project from source (uvx --from git+..., uv tool install git+..., uv sync), torch comes from
-# PyTorch's CPU index on Linux, so a first run does not download the CUDA libraries. For a GPU on Linux add --no-sources:
-#   uv tool install --no-sources git+https://github.com/fugu-ai/fugu-ocr
+# When uv installs the full extra from source (uvx --from "git+...[full]", uv sync --extra full), torch comes from
+# PyTorch's CPU index on Linux, so it does not download the CUDA libraries. For a GPU on Linux add --no-sources:
+#   uv tool install --no-sources "git+https://github.com/fugu-ai/fugu-ocr[full]"
 # pip ignores this table and takes torch from PyPI.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

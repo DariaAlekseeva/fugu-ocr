@@ -1,5 +1,7 @@
 import math, os, time, json, glob, re, random, collections
-import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+import numpy as np
+try: import torch, torch.nn as nn, torch.nn.functional as F
+except ImportError: from notorch import torch, nn, F
 import charnet2 as C, lineread as L
 
 BAND, SHORT, RING, GAP = 0.2, 0.15, 0.15, 3.0
@@ -191,6 +193,7 @@ def decode_lines_t(P, Rg, img=None, thr=0.5, gap=GAP, merge=True, ink=128, dev="
         if split_rivers and img is not None and len(out) >= 6:
             out = split_column_rivers(out, img)
         return out
+    if not hasattr(torch, "__version__"): return decode_lines(P, Rg, img, thr, gap, merge, ink, split_rivers)
     from scipy import ndimage
     lab, n = ndimage.label(P > thr); out = []; comps = []
     if not n: return out

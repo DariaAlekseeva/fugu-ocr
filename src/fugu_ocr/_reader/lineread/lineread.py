@@ -1,5 +1,7 @@
 import io, math, os, random, time, json, glob, re, collections
-import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+import numpy as np
+try: import torch, torch.nn as nn, torch.nn.functional as F
+except ImportError: from notorch import torch, nn, F
 import charnet2 as C
 
 R, HS = 8, 8

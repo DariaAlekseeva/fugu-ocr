@@ -5,7 +5,8 @@ __version__ = "0.1.0"
 def read(path, reader="auto", **options):
     """Read a PDF and return its pages: a list of dicts, the records `fugu-ocr <pdf> --json` writes.
 
-    reader: "auto" (the full reader if this machine has a GPU, else the quick path), "quick" or "full".
+    reader: "auto" (the full reader if it is installed and this machine has a GPU, else the quick path), "quick" or
+    "full" (needs the extra, fugu-ocr[full]).
     options are the reader's command-line options with underscores for dashes: read(p, pages="1-3", threads=2,
     layout=True) passes --pages 1-3 --threads 2 --layout.
 

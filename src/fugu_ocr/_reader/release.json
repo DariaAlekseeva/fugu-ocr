@@ -1,5 +1,5 @@
 {
- "release": "fugu-ocr-public-2026-12-02",
+ "release": "fugu-ocr-public-2026-12-02-b",
  "text_layer": true,
  "weights": {
   "weights/cjJK.pt": {

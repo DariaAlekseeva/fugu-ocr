@@ -16,15 +16,20 @@ HF_REPO = "fugu-ai/fugu-ocr"
 # of this package always fetches the same files. The sha256 check below holds either way.
 HF_REVISION = "main"
 
-SMALL_READER = ("weights/tinyfinder_v1.", "weights/striprec_ht16_p2f_masked_fbn.")
+SMALL_READER = ("weights/tinyfinder_v1.onnx", "weights/striprec_ht16_p2f_masked_fbn.masked.onnx")  # all it needs on a CPU
+SMALL_READER_TORCH = ("weights/tinyfinder_v1.pt", "weights/striprec_ht16_p2f_masked_fbn.pt")  # on a GPU, or --cpu-engine torch
 EARLIER = ("weights/lbm3.", "weights/striprec_ht16_p2d_ctc_gt.")  # kept in the release for --line-weights / --strip-rec
 
 
 def needed(reader_args):
-    """The weight files a run with these reader options needs: a few MB for the small reader, else all current ones."""
+    """The weight files a run with these reader options needs: two small graphs for the small reader on a CPU, else all current ones."""
     args = list(reader_args)
-    reader = args[args.index("--reader") + 1] if "--reader" in args[:-1] else "line"
-    names = {n for n in WEIGHTS if (n.startswith(SMALL_READER) if reader == "strip" else not n.startswith(EARLIER))}
+    value = lambda name, default: args[args.index(name) + 1] if name in args[:-1] else default
+    if value("--reader", "line") != "strip":
+        names = {n for n in WEIGHTS if not n.startswith(EARLIER)}
+    else:
+        on_onnx = value("--device", None) == "cpu" and value("--cpu-engine", "onnx") == "onnx"
+        names = {n for n in WEIGHTS if n in SMALL_READER + (() if on_onnx else SMALL_READER_TORCH)}
     return sorted(names | {n for n in WEIGHTS if any(n.split(".")[0] in a for a in args)})  # e.g. --line-weights weights/lbm3.pt
 
 

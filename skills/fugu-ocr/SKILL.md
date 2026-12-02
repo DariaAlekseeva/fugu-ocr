@@ -17,9 +17,12 @@ this machine; no document leaves it.
 ## Commands
 
 It needs `uv`. If `fugu-ocr` is not installed, put `uvx --from git+https://github.com/fugu-ai/fugu-ocr` in front of each command.
+That base package is small and has the quick path only. The full reader needs the extra:
+`uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr ...`. Without it, `--reader full`, `--layout` and
+`--format markdown` stop with one line that says so.
 
-Start here. With no reader named, it uses the full reader if the machine has a GPU and the quick path if not, and
-says which on standard error:
+Start here. With no reader named, it uses the full reader if the extra is installed and the machine has a GPU, and the
+quick path if not, and says which on standard error:
 
 ```bash
 fugu-ocr report.pdf --json out.jsonl
@@ -42,7 +45,7 @@ Useful options: `--pages A-B` (counted from 1), `--threads N`, `--device cuda|mp
 adds `blocks` labelled heading, text, table, ... in reading order), `--format markdown` (full reader only: headings,
 paragraphs and tables as Markdown on standard output), `--html out.html` (one file showing each page with the boxes
 of the lines read, for a person to check). Put the PDF before or after the options.
-`fugu-ocr --reader-help` prints every option. The first run downloads weights (about 8 MB for `quick`, about 150 MB for the
+`fugu-ocr --reader-help` prints every option. The first run downloads weights (about 4 MB for `quick`, about 150 MB for the
 full reader).
 
 Many documents: start `fugu-ocr serve` once (`--quick` or `--reader full` to choose the reader) and POST each PDF, so the

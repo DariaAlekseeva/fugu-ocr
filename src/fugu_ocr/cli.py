@@ -5,14 +5,14 @@ from pathlib import Path
 from . import __version__, weights
 
 USAGE = """\
-fugu-ocr <file.pdf> [options]         read a PDF: the full reader if this machine has a GPU, else the quick path
+fugu-ocr <file.pdf> [options]         read a PDF: the full reader if it is installed and there is a GPU, else the quick path
 fugu-ocr quick <file.pdf> [options]   CPU path for clean, born-digital PDFs: the small reader{quick}
 fugu-ocr demo                         read a bundled sample statement and open the result in the browser
 fugu-ocr serve [--host H] [--port P]  HTTP service on this machine (fugu-ocr serve --help)
-fugu-ocr weights [--reader small|full|all]   download the weights now and check their sha256
+fugu-ocr weights [--reader small|full|all]   download the weights now and check their sha256 (default: what this install can run)
 
 Options:
-  --reader full|small  choose the reader yourself (the reader's own names, line and strip, work too)
+  --reader full|small  choose the reader yourself. The full reader needs the extra: fugu-ocr[full]
   --json out.jsonl     also write one JSON line per page (text, lines with boxes and confidences)
   --html out.html      also write one HTML file that shows each page with the boxes of the lines read
   --format markdown    print Markdown (headings, paragraphs, tables) instead of plain text; full reader only
@@ -25,6 +25,8 @@ Weights are downloaded on first use to FUGU_OCR_HOME (default ~/.cache/fugu-ocr)
 FUGU_OCR_WEIGHTS=<folder> uses a local weights folder instead. FUGU_OCR_GPU=none keeps the readers off the GPU.
 """
 QUICK = ["--reader", "strip", "--device", "cpu"]
+FULL = ("uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr ..., "
+        "or pip install 'fugu-ocr[full] @ git+https://github.com/fugu-ai/fugu-ocr'")
 PATH_OPTIONS = ("--json", "--file-list", "--output-dir", "--serve", "--submit", "--line-weights", "--strip-finder", "--strip-rec")
 READER_NAMES = {"full": "line", "small": "strip"}
 OWN_OPTIONS = ("--html", "--format")  # options of this command, not of the reader
@@ -52,9 +54,16 @@ def gpu():
     forced = os.environ.get("FUGU_OCR_GPU", "").lower()
     if forced:
         return forced if forced in ("cuda", "mps") else None
+    if not have_torch():
+        return None
     if sys.platform == "darwin":
         return "mps" if platform.machine() == "arm64" else None
     return "cuda" if nvidia_card() and cuda_torch() else None
+
+
+def have_torch():
+    """Whether the full extra's PyTorch is installed (looked up, not imported)."""
+    return importlib.util.find_spec("torch") is not None
 
 
 def nvidia_card():
@@ -81,7 +90,18 @@ def choose(args, quick=False):
     if os.environ.get("FUGU_OCR_GPU", "").lower() == "none" and "--device" not in args:
         args += ["--device", "cpu"]
     if quick:
-        return args + quick_args()  # after the user's options: the reader takes the first of a repeated option
+        args = args + quick_args()  # after the user's options: the reader takes the first of a repeated option
+    if not have_torch():
+        what = needs_full(args)
+        if what:
+            sys.exit(f"fugu-ocr: {what} needs the full reader, which this install does not have. Install the extra: {FULL}")
+        if not quick and "--reader" not in args:
+            print("fugu-ocr: using the quick path (small reader on the CPU; the PDF's own text where it checks out). "
+                  f"The full reader, for scans and GPUs, is an extra: {FULL}", file=sys.stderr)
+            args = args + quick_args()
+        return args if "--device" in args else args + ["--device", "cpu"]
+    if quick:
+        return args
     if "--reader" not in args and not any(a.endswith(".pt") for a in args):
         if device == "cpu":
             why = ("this install has the CPU build of PyTorch (reinstall with uv's --no-sources to use the NVIDIA GPU)"
@@ -93,6 +113,19 @@ def choose(args, quick=False):
     elif opt(args, "--reader", "line") == "line" and device == "cpu":
         print("fugu-ocr: warning: the full reader on a CPU takes about 11 s a page; `fugu-ocr quick <pdf>` is the CPU path", file=sys.stderr)
     return args
+
+
+def needs_full(args):
+    """The first of these options that only the full install (PyTorch) can serve, or None."""
+    reader, device, engine = opt(args, "--reader"), opt(args, "--device"), opt(args, "--cpu-engine")
+    if reader and reader != "strip":
+        return f"--reader {'full' if reader == 'line' else reader}"
+    if device and device != "cpu":
+        return f"--device {device}"
+    if engine and engine != "onnx":
+        return f"--cpu-engine {engine}"
+    own = {i + 1 for i, a in enumerate(args) if a in ("--strip-finder", "--strip-rec")}  # the small reader's weights are fine
+    return next((a for i, a in enumerate(args) if a in ("--layout", "--layout-text", "--compile") or (a.endswith(".pt") and i not in own)), None)
 
 
 def quick_args():
@@ -149,10 +182,10 @@ def reader_command(args):
 
 
 def cmd_weights(args):
-    reader = opt(args, "--reader", "full")
+    reader = opt(args, "--reader", "full" if have_torch() else "small")
     if reader not in ("small", "full", "all"):
         sys.exit("fugu-ocr weights [--reader small|full|all]")
-    names = sorted(weights.WEIGHTS) if reader == "all" else weights.needed(["--reader", "strip"] if reader == "small" else [])
+    names = sorted(weights.WEIGHTS) if reader == "all" else weights.needed(QUICK if reader == "small" else [])
     paths = weights.fetch(names)
     bad = weights.verify(names)
     for n in names:
@@ -234,8 +267,11 @@ def read_command(args, quick=False):
     html, markdown = own.get("--html"), own.get("--format", "text") == "markdown"
     if own.get("--format", "text") not in ("text", "markdown"):
         sys.exit("fugu-ocr: --format is text or markdown")
-    if markdown and "--layout" not in args:
-        args.append("--layout")  # the blocks come from the layout model
+    if markdown:
+        if not have_torch():
+            sys.exit(f"fugu-ocr: --format markdown needs the full reader, which this install does not have. Install the extra: {FULL}")
+        args += [] if "--layout" in args else ["--layout"]  # the blocks come from the layout model, which the full reader runs
+        args += [] if "--reader" in args else ["--reader", "line"]
     args = pdf_first(choose(args, quick))
     warn_unknown(args)
     if markdown and opt(args, "--reader", "line") != "line":

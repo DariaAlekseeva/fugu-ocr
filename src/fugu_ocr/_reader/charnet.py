@@ -1,5 +1,7 @@
 import io, math, random
-import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+import numpy as np
+try: import torch, torch.nn as nn, torch.nn.functional as F
+except ImportError: from notorch import torch, nn, F
 from PIL import Image, ImageFilter
 
 NORM = {"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "−": "-", "‐": "-", "‑": "-", "·": "•", "●": "•", "▪": "•", "■": "•", "∙": "•", " ": " "}

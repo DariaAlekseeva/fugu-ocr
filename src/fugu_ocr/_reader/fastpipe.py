@@ -1,5 +1,7 @@
 import math as _math, collections
-import numpy as np, torch, torch.nn.functional as F
+import numpy as np
+try: import torch, torch.nn.functional as F
+except ImportError: from notorch import torch, F
 from charnet import STRIDE, VOCAB
 
 DPI = 115.2; TILE = 128; CORE = 2 * TILE; MARGIN = 32; SIDE = CORE + 2 * MARGIN

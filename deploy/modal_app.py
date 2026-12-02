@@ -16,7 +16,7 @@ app = modal.App("fugu-ocr")
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("g++", "git")  # g++: the reader builds two small C++ helpers at first run
-    .pip_install("fugu-ocr @ git+https://github.com/fugu-ai/fugu-ocr")
+    .pip_install("fugu-ocr[full] @ git+https://github.com/fugu-ai/fugu-ocr")  # full: PyTorch with CUDA
     .env({"FUGU_OCR_HOME": "/cache"})
 )
 weights = modal.Volume.from_name("fugu-ocr-weights", create_if_missing=True)

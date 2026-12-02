@@ -1,11 +1,14 @@
 """What the command decides and adds on its own: the reader choice, --html, demo, progress, and the Python function."""
-import json, os, pty, re, subprocess, threading
+import importlib.util, json, os, pty, re, subprocess, threading
 
 import pytest
 
 from conftest import FUGU
 from fugu_ocr import weights
 from pdfs import SAMPLE, make_pdf
+
+
+TORCH = importlib.util.find_spec("torch") is not None  # the full extra is installed
 
 
 def have(names):
@@ -34,7 +37,7 @@ def test_without_a_gpu_the_quick_path_is_chosen(no_gpu):
 
 def test_the_choice_is_announced_in_one_line(no_gpu):
     done, _ = no_gpu
-    assert [line for line in done.stderr.splitlines() if line.startswith("fugu-ocr: no GPU here")] != [], done.stderr
+    assert len([line for line in done.stderr.splitlines() if line.startswith("fugu-ocr:") and "quick path" in line]) == 1, done.stderr
 
 
 def test_html_view_carries_the_boxes_of_the_json(no_gpu):
@@ -52,8 +55,8 @@ def test_html_view_loads_nothing_from_another_site(no_gpu):
 
 @pytest.fixture(scope="module")
 def full_on_cpu(tmp_path_factory):
-    if not have(weights.needed([])):
-        pytest.skip("the full reader's weights are not here")
+    if not TORCH or not have(weights.needed([])):
+        pytest.skip("the full reader (the full extra and its weights) is not here")
     tmp = tmp_path_factory.mktemp("full_on_cpu")
     (tmp / "statement.pdf").write_bytes(make_pdf([SAMPLE[:2]]))
     return run(["statement.pdf", "--reader", "full", "--device", "cpu", "--threads", "2", "--json", "out.jsonl"], tmp), tmp
@@ -145,3 +148,27 @@ def test_markdown_table_keeps_a_label_and_its_amounts_in_one_row():
              cell("(29,871.0)", 395, 118.4, 440), cell("44,903.7", 500, 99.8, 540), cell("(28,140.2)", 495, 118, 540)]
     record = {"page": 1, "text": "", "lines": lines, "blocks": [{"label": "Table", "conf": 1.0, "box": [72, 100, 540, 128], "lines": list(range(6))}]}
     assert markdown.page(record).splitlines() == ["| Revenue | 48,216.4 | 44,903.7 |", "| --- | --- | --- |", "| Cost of sales | (29,871.0) | (28,140.2) |"]
+
+
+@pytest.fixture(scope="module")
+def full_without_torch(tmp_path_factory):
+    if TORCH:
+        pytest.skip("PyTorch is installed here; this is about the base install")
+    tmp = tmp_path_factory.mktemp("full_without_torch")
+    (tmp / "statement.pdf").write_bytes(make_pdf([SAMPLE]))
+    return run(["statement.pdf", "--reader", "full"], tmp)
+
+
+def test_base_install_refuses_the_full_reader(full_without_torch):
+    assert full_without_torch.returncode != 0
+
+
+def test_base_install_names_the_extra_in_one_line_when_asked_for_the_full_reader(full_without_torch):
+    """A new user who asks for the full reader must learn what to install, not read a traceback."""
+    assert (full_without_torch.stderr.count("\n"), "fugu-ocr[full]" in full_without_torch.stderr) == (1, True), full_without_torch.stderr
+
+
+def test_base_install_says_how_to_get_the_full_reader_when_it_picks_the_quick_path(no_gpu):
+    if TORCH:
+        pytest.skip("PyTorch is installed here; this is about the base install")
+    assert "fugu-ocr[full]" in no_gpu[0].stderr

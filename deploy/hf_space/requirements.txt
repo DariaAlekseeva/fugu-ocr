@@ -1,3 +1,1 @@
---extra-index-url https://download.pytorch.org/whl/cpu
-torch
 fugu-ocr @ git+https://github.com/fugu-ai/fugu-ocr

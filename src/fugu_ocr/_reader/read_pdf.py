@@ -9,6 +9,10 @@
 
 The dependencies are declared at the top of this file, so uv installs them on the first run; by hand:
   uv run --with torch --with numpy --with pillow --with numba --with pypdfium2 --with scipy --with onnxruntime python read_pdf.py <file.pdf>
+Without PyTorch: the small reader on a CPU (--reader strip --device cpu) needs only numpy, onnxruntime, pypdfium2 and pillow,
+plus scipy for --text-layer or where no C++ compiler is found; everything else needs PyTorch and says so. The header above
+always installs PyTorch, so for that case name the packages yourself:
+  uv run --with numpy --with onnxruntime --with pypdfium2 --with pillow --with scipy python read_pdf.py <file.pdf> --reader strip --device cpu
 Run it from this folder: the weights are looked up in ./weights. Standard output gets, per page, one header line (page number,
 what was read, render and read seconds) and then the text; notes and the closing summary go to standard error. There is no --help,
 and a misspelled option is not reported: it is ignored.
@@ -114,8 +118,11 @@ import os
 if __name__ == "__main__" and "--submit" in sys.argv:
     import spool; sys.exit(spool.submit_main(sys.argv[1:]))
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-import numpy as np, torch, pypdfium2 as pdfium
+import numpy as np, pypdfium2 as pdfium
+try: import torch; TORCH = True
+except ImportError: from notorch import torch; TORCH = False
 import os, charnet2, fastpipe, train2 as T, upright
+from notorch import NeedTorch
 from charnet2 import CHARS, OTHER, char_of
 fastpipe.CHARS = CHARS
 
@@ -352,7 +359,25 @@ def strip_lead(t, ch, bx, tl):
     keep = [c for j, c in zip(ns, ch) if j not in cut] if len(ns) == len(ch) else [c for c in ch if not LEAD.fullmatch(c[0] * 3)]
     return LEAD.sub("", t).strip(), keep
 
-def device(a): return opt(a, "--device", None) or ("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+def device(a): return opt(a, "--device", None) or ("cpu" if not TORCH else "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+
+_NT = [0]
+def threads(): return torch.get_num_threads() if TORCH else _NT[0]
+
+def need_torch(a):
+    if TORCH: return None
+    reader = opt(a, "--reader", READER); dev = opt(a, "--device", "cpu"); eng = opt(a, "--cpu-engine", "onnx")
+    what = f"--reader {reader}" if reader != "strip" else f"--device {dev}" if dev != "cpu" else f"--cpu-engine {eng}" if eng != "onnx" else None
+    if what: return f"{what} needs PyTorch: pip install torch (without it only --reader strip --device cpu runs)"
+    import importlib.util
+    if importlib.util.find_spec("onnxruntime") is None: return "without PyTorch the small reader needs ONNX Runtime: pip install onnxruntime"
+    fo, graphs = strip_graphs(opt(a, "--strip-finder", STRIP_FINDER), opt(a, "--strip-rec", STRIP_REC))
+    if not os.path.exists(fo) or len(graphs) != 1: return f"without PyTorch the small reader needs its graphs {fo} and {opt(a, '--strip-rec', STRIP_REC)[:-3]}.masked.onnx (or .onnx); with PyTorch (pip install torch) they are written from the weights"
+    return None
+
+def strip_graphs(finder_path, rec_path):
+    here = os.path.dirname(os.path.abspath(__file__)); fp, rp = (p if os.path.isabs(p) else os.path.join(here, p) for p in (finder_path, rec_path))
+    return fp[:-3] + ".onnx", [p for p in (rp[:-3] + ".masked.onnx", rp[:-3] + ".onnx") if os.path.exists(p)]
 
 def ort_files(w):
     s = w[:-3] if w.endswith(".pt") else w; return s + ".trunk.onnx", s + ".head.onnx"
@@ -1393,11 +1418,18 @@ def load_strip(finder_path, rec_path, dev, use_onnx=False, *, runtime_only=False
         try:
             import onnxruntime as ort
         except ImportError:
-            print("note: onnxruntime not installed; --reader strip is running on PyTorch CPU (add --with onnxruntime for faster ONNX CPU)", file=sys.stderr)
+            if TORCH: print("note: onnxruntime not installed; --reader strip is running on PyTorch CPU (add --with onnxruntime for faster ONNX CPU)", file=sys.stderr)
+    fo, graphs = strip_graphs(fp, rp)
+    if runtime_only and ort is not None and os.path.exists(fo) and len(graphs) == 1:
+        so = ort.SessionOptions(); so.intra_op_num_threads = threads(); so.inter_op_num_threads = 1
+        sf, sr = (ort.InferenceSession(p, so, providers=["CPUExecutionProvider"]) for p in (fo, graphs[0]))
+        masked = any(i.name == "mask" for i in sr.get_inputs())
+        return {"finder": None, "rec": None, "ht": int(sr.get_inputs()[0].shape[2]) // 2, "CL": CL, "ort": (sf, sr), "masked": masked,
+                "bucket_bs": STRIP_BUCKET_BS if masked else 0}
+    if not TORCH: raise NeedTorch(f"without PyTorch the small reader needs onnxruntime and its graphs {fo} and {rp[:-3]}.masked.onnx (or .onnx): install them, or pip install torch")
     rck = charnet2.load_checkpoint(rp, weights_only=False)
     ht = int(rck.get("ht", rck["cfg"].get("ht", 16)))
     masked = bool(rck["cfg"].get("masked", rck.get("masked", "masked" in os.path.basename(rp).lower())))
-    fo = fp[:-3] + ".onnx"
     ro = rp[:-3] + (".masked.onnx" if masked else ".onnx")
     fnet = rnet = None
     if not runtime_only or ort is None or not os.path.exists(fo):
@@ -1425,7 +1457,7 @@ def load_strip(finder_path, rec_path, dev, use_onnx=False, *, runtime_only=False
                 else:
                     torch.onnx.export(rnet, (torch.rand(2, 1, 2 * ht, 512),), ro, input_names=["x"], output_names=["y"],
                                       opset_version=17, dynamo=False, dynamic_axes={"x": {0: "n", 3: "W"}, "y": {0: "n", 1: "t"}})
-        so = ort.SessionOptions(); so.intra_op_num_threads = torch.get_num_threads(); so.inter_op_num_threads = 1
+        so = ort.SessionOptions(); so.intra_op_num_threads = threads(); so.inter_op_num_threads = 1
         sm["ort"] = (ort.InferenceSession(fo, so, providers=["CPUExecutionProvider"]),
                      ort.InferenceSession(ro, so, providers=["CPUExecutionProvider"]))
     return sm
@@ -1445,13 +1477,13 @@ def _strip_read_geometry(sm, pyr, lines_in, dev, a, bucket_bs_override=None, fas
             Tmax = X_.shape[-1] // 2
             if sm["ort"] is not None:
                 m_np = (np.arange(Tmax)[None, :] < np.array(Ts_)[:, None]).astype(np.float32)[:, :, None]
-                lg_np = sm["ort"][1].run(None, {"x": X_.numpy(), "mask": m_np})[0]
+                lg_np = sm["ort"][1].run(None, {"x": X_, "mask": m_np})[0]
             else:
                 m_t = (torch.arange(Tmax, device=strip_dev)[None, :] < torch.tensor(Ts_, device=strip_dev)[:, None]).float().unsqueeze(-1)
                 with torch.inference_mode(): lg_np = sm["rec"](X_, m_t).float().cpu().numpy()
         else:
             if sm["ort"] is not None:
-                lg_np = sm["ort"][1].run(None, {"x": X_.numpy()})[0]
+                lg_np = sm["ort"][1].run(None, {"x": X_})[0]
             else:
                 with torch.inference_mode(): lg_np = sm["rec"](X_).float().cpu().numpy()
         if fast_text_only:
@@ -1469,7 +1501,7 @@ def _strip_read_geometry(sm, pyr, lines_in, dev, a, bucket_bs_override=None, fas
                     prev = v
                 out_t.append((L.text_of(toks).strip(), 1.0))
             return out_t
-        return CL.decode_steps(torch.from_numpy(lg_np), Ts_, C.NCLS, L.text_of, sb=LINE_SB)
+        return CL.decode_steps(lg_np if sm["ort"] is not None else torch.from_numpy(lg_np), Ts_, C.NCLS, L.text_of, sb=LINE_SB)
 
     G_ = CL.teacher_grid(lines_in)
     T_ = [int(g[5]) for g in G_]
@@ -1488,20 +1520,23 @@ def _strip_read_geometry(sm, pyr, lines_in, dev, a, bucket_bs_override=None, fas
 def read_image_strip(sm, img, dev, a, chars=False):
     CL, B = sm["CL"], _LM["B"]
     H, W = img.shape; Hp, Wp = (H + 15) // 16 * 16, (W + 15) // 16 * 16
-    xp = torch.from_numpy(np.pad(img, ((0, Hp - H), (0, Wp - W)), constant_values=255))[None, None].float() / 255.0
-    xh = torch.nn.functional.interpolate(xp, scale_factor=0.5, mode="area")
+    xp = np.pad(img, ((0, Hp - H), (0, Wp - W)), constant_values=255)
     if sm["ort"] is not None:
-        fd = torch.from_numpy(sm["ort"][0].run(None, {"x": xh.numpy()})[0])
+        fd = sm["ort"][0].run(None, {"x": CL.halve(xp.astype(np.float32) / np.float32(255))[None, None]})[0]
+        with np.errstate(over="ignore"): P = np.float32(1) / (np.float32(1) + np.exp(-fd[0, 0]))
+        Rg = fd[0, 1:]
     else:
+        xh = torch.nn.functional.interpolate(torch.from_numpy(xp)[None, None].float() / 255.0, scale_factor=0.5, mode="area")
         with torch.inference_mode(): fd = sm["finder"](xh.to(dev)).float().cpu()
+        P = torch.sigmoid(fd[0, 0]).numpy(); Rg = fd[0, 1:].numpy()
     split_rivers = split_columns_on(a)
-    ls_raw = B.decode_lines_t(torch.sigmoid(fd[0, 0]).numpy(), fd[0, 1:].numpy(), img, thr=0.5, ink="band", dev="cpu", split_rivers=False)
+    ls_raw = B.decode_lines_t(P, Rg, img, thr=0.5, ink="band", dev="cpu", split_rivers=False)
     ls = B.split_column_rivers(ls_raw, img) if (split_rivers and len(ls_raw) >= 6) else ls_raw
     if ls and STRIP_END_MARKS and "--no-end-marks" not in a: ls = B.extend_line_end_marks(ls, img, neighbours=ls)
     mc = float(opt(a, "--line-min-conf", LINE_MIN_CONF))
     if not ls:
         return ({"text": "", "lines": []} if chars else {"text": ""}), "0 lines (strip reader)", ""
-    pyr = CL.pyramid(img, "cpu" if sm["ort"] is not None else dev)
+    pyr = CL.pyramid(img, None if sm["ort"] is not None else dev)
     dec = _strip_read_geometry(sm, pyr, ls, dev, a)
     if split_rivers and len(ls) > len(ls_raw):
         reverted, mapping = _filter_river_splits_by_region(ls_raw, ls, [d[0] for d in dec])
@@ -1570,7 +1605,7 @@ def _tl_read_bands_routed(net, lm, m, geo, dev, half, a, _override_reads=None, s
     elif sm is not None:
         max_h = max((g[2] for g in geo), default=0.0)
         n_lvl = 1 if max_h <= 2.0 * sm["ht"] else 4
-        pyr = sm["CL"].pyramid(m, "cpu" if sm["ort"] is not None else dev, levels=n_lvl)
+        pyr = sm["CL"].pyramid(m, None if sm["ort"] is not None else dev, levels=n_lvl)
         reads = [text for text, _ in _strip_read_geometry(sm, pyr, geo, dev, a, bucket_bs_override=8, fast_text_only=True)]
     elif getattr(lm, "_ort", None) is not None:
         with torch.inference_mode():
@@ -1815,7 +1850,7 @@ def setup_models(a, chars):
     tl = (line or strip) and any(x == "--text-layer" or x.startswith("--text-layer=") for x in a) and "--layout" not in a and "--layout-text" not in a
     weights = cell_weights(a)
     dev = device(a); half = dev == "cuda"
-    if "--threads" in a: torch.set_num_threads(int(opt(a, "--threads", 0)))
+    if "--threads" in a: torch.set_num_threads(int(opt(a, "--threads", 0))) if TORCH else _NT.__setitem__(0, int(opt(a, "--threads", 0)))
     cap = float(opt(a, "--gpu-mem-cap", 0)) if dev == "cuda" else 0.0
     if cap > 0: torch.cuda.set_per_process_memory_fraction(min(1.0, cap * 2**30 / torch.cuda.get_device_properties(0).total_memory))
     ort = line and dev == "cpu" and opt(a, "--cpu-engine", "torch") in ("onnx", "openvino-int8")
@@ -2237,6 +2272,7 @@ def main():
     if serve_opts is not None and SERVE_COMPILE and "--no-compile" not in a and "--compile" not in a: a = [*a, "--compile"]
     a = not_included(a); reader = opt(a, "--reader", READER); line = reader == "line"
     if reader not in ("cell", "line", "strip"): sys.exit("--reader is line (the default), strip, or cell")
+    if need_torch(a): sys.exit(need_torch(a))
     if opt(a, "--line-scale", LINE_SCALE) not in ("self", "cell"): sys.exit("--line-scale is self (the default) or cell")
     if opt(a, "--cpu-engine", "torch") not in ("torch", "onnx", "openvino-int8"): sys.exit("--cpu-engine is torch, onnx or openvino-int8")
     if opt(a, "--cjk", CJK) not in ("auto", "off"): sys.exit("--cjk is auto (the default) or off")
@@ -2272,9 +2308,10 @@ def main():
     total = time.perf_counter() - t0
     if reader == "strip":
         s_eng = ("onnx" if (_S.get("sm") or {}).get("ort") is not None else "torch") if dev == "cpu" else None
-        print(f"=== {len(pages)} pages in {total:.1f} s on {dev} with strip reader {opt(a, '--strip-finder', STRIP_FINDER)} + {opt(a, '--strip-rec', STRIP_REC)}, lines with conf < {opt(a, '--line-min-conf', LINE_MIN_CONF)} dropped" + (f", CPU engine {s_eng}, {opt(a, '--threads', torch.get_num_threads())} threads" if s_eng else ""), file=sys.stderr)
+        print(f"=== {len(pages)} pages in {total:.1f} s on {dev} with strip reader {opt(a, '--strip-finder', STRIP_FINDER)} + {opt(a, '--strip-rec', STRIP_REC)}, lines with conf < {opt(a, '--line-min-conf', LINE_MIN_CONF)} dropped" + (f", CPU engine {s_eng}, {opt(a, '--threads', threads() or 'default')} threads" if s_eng else ""), file=sys.stderr)
     else:
-        print(f"=== {len(pages)} pages in {total:.1f} s on {dev} with {_S.get('weights', 'worker processes')}" + (f" + line reader {opt(a, '--line-weights', LINE_WEIGHTS)}, lines with conf < {opt(a, '--line-min-conf', LINE_MIN_CONF)} dropped" if line else "") + (f", CPU engine {eng}, {opt(a, '--threads', torch.get_num_threads())} threads" if eng else ""), file=sys.stderr)
+        print(f"=== {len(pages)} pages in {total:.1f} s on {dev} with {_S.get('weights', 'worker processes')}" + (f" + line reader {opt(a, '--line-weights', LINE_WEIGHTS)}, lines with conf < {opt(a, '--line-min-conf', LINE_MIN_CONF)} dropped" if line else "") + (f", CPU engine {eng}, {opt(a, '--threads', threads() or 'default')} threads" if eng else ""), file=sys.stderr)
 
 if __name__ == "__main__":
-    main()
+    try: main()
+    except NeedTorch as e: sys.exit(str(e))

@@ -33,14 +33,20 @@ Then your own PDF:
 uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr statement.pdf --html statement.html
 ```
 
-The first run downloads the weights. `fugu-ocr` picks the reader for you and says which in one line:
+That first command installs a small package: about 90 MB of downloads, no PyTorch, and 4 MB of weights. It runs the
+**quick path**: the small reader on the CPU, plus `--text-layer=fast`. On a page that carries its own text it takes that
+text after a spot check; every other page is read from the picture.
 
-- **A GPU (CUDA or Apple):** the full reader. Use it for scans and whenever the figures matter.
-- **No GPU:** the quick path, which is the small reader plus `--text-layer=fast`. On a page that carries its own text it
-  takes that text after a spot check; every other page is read from the picture.
+The **full reader**, for scans and whenever the figures matter, is one extra away:
 
-You can always choose yourself: `fugu-ocr quick file.pdf`, or `--reader full`, `--reader small`, `--device cpu`.
-Install it for good with `uv tool install git+https://github.com/fugu-ai/fugu-ocr`; then the command is just `fugu-ocr`.
+```bash
+uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr statement.pdf --html statement.html
+```
+
+With the extra installed, `fugu-ocr` uses the full reader when the machine has a GPU (CUDA or Apple) and the quick path
+when it does not, and says which in one line. You can always choose yourself: `fugu-ocr quick file.pdf`, `--reader full`,
+`--reader small`, `--device cpu`. Install for good with `uv tool install git+https://github.com/fugu-ai/fugu-ocr` (add
+`[full]` as above for the full reader); then the command is just `fugu-ocr`.
 
 Output: the text on standard output; `--json out.jsonl` for one record per page (its `path` field says which way a page
 was read); `--html out.html` for the visual check; `--format markdown` for headings, paragraphs and tables as Markdown
@@ -54,10 +60,11 @@ Use `--format markdown` or `--layout` when rows matter.
 | | Small reader (`quick`, or `--reader small`) | Full reader (`--reader full`) |
 |---|---|---|
 | Use it for | Clean, born-digital pages | Scans, and any page where the figures matter |
+| Install | The base package | The `[full]` extra, which adds PyTorch |
 | Hardware | One CPU thread is enough | A GPU. On a CPU it takes about 11 s a page |
 | Speed | Under 1 s a page on one CPU thread on clean report pages; about 0.3 s with `--text-layer=fast` on PDFs that carry their own text | About 9 pages a second on an A10G with 4 worker processes; 11 as a long-running compiled service |
 | Numbers | About 1.5 points less exact than the full reader | The more exact one |
-| Weights to download | About 8 MB | About 150 MB (about 215 MB with the earlier weights the release also holds) |
+| Weights to download | About 4 MB | About 150 MB (about 215 MB with the earlier weights the release also holds) |
 
 `--text-layer=fast` is used only by the quick path or when you ask for it, and the output says per page which path was taken.
 
@@ -71,23 +78,24 @@ The weights go to `~/.cache/fugu-ocr` (set `FUGU_OCR_HOME` to move them) and are
 
 ## Install size
 
-Measured in a clean `python:3.12-slim` container, first run of `uvx --from <this repository> fugu-ocr --version`:
+Measured in a clean `python:3.12-slim` container, first run from this repository with uv:
 
 | | Download | uv cache afterwards | Time |
 |---|---|---|---|
-| Default on Linux (PyTorch's CPU build) | about 330 MB (arm64), 380 MB (x86_64) | about 2.3 GB, 2.5 GB | 13 s |
-| With `--no-sources` (PyTorch from PyPI, with the CUDA libraries) | about 3.4 GB (arm64) | about 11.6 GB | 64 s |
+| Base package, first `fugu-ocr demo` | about 90 MB | about 0.55 GB | 4 to 6 s |
+| `[full]` on Linux (PyTorch's CPU build) | about 330 MB | about 2.3 GB | 14 s |
+| `[full]` with `--no-sources` (PyTorch from PyPI, with the CUDA libraries) | about 3.4 GB | about 11.6 GB | 64 s |
 
-When uv installs from this repository on Linux, PyTorch comes from its CPU index. **To use an NVIDIA GPU on Linux, add
-`--no-sources`**: `uv tool install --no-sources git+https://github.com/fugu-ai/fugu-ocr`. The Docker GPU image and the
-Modal app below already use the CUDA build. On macOS there is one build and nothing to choose.
+When uv installs the `[full]` extra from this repository on Linux, PyTorch comes from its CPU index. **To use an NVIDIA
+GPU on Linux, add `--no-sources`**: `uv tool install --no-sources 'git+https://github.com/fugu-ai/fugu-ocr[full]'`.
+The Docker GPU image and the Modal app below already use the CUDA build. On macOS there is one build and nothing to choose.
 
 ## From Python
 
 ```python
 from fugu_ocr import read
 
-for page in read("statement.pdf"):            # reader="auto" | "quick" | "full"; options as keywords: pages="1-3"
+for page in read("statement.pdf"):            # reader="auto" | "quick" | "full" (needs the extra); pages="1-3"
     for line in page["lines"]:
         print(line["text"], line["box"])
 ```
@@ -146,7 +154,7 @@ for (const page of await readPdf("statement.pdf")) console.log(page.page, page.t
 
 Each page is the record `fugu-ocr <pdf> --json` writes: `page`, `text`, `lines` (text, confidence, box in PDF points from
 the top-left corner) and, from the full reader, `chars`. The reader and its options are fixed when the service starts
-(`fugu-ocr serve --quick`, `fugu-ocr serve --reader full`). Bodies over 50 MB are refused (`--max-mb`), and results are
+(`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results are
 kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](src/fugu_ocr/openapi.yaml).
 
 On a CUDA GPU the service compiles the reader when it starts (a minute or two), and its output can then differ slightly
@@ -160,10 +168,10 @@ docker run -p 8000:8000 -e FUGU_OCR_TOKEN=change-me -v fugu-ocr-data:/data fugu-
 curl -s -H "Authorization: Bearer change-me" --data-binary @statement.pdf http://127.0.0.1:8000/v1/read
 ```
 
-The CPU image serves the quick path. For a GPU image with the full reader:
+The CPU image serves the quick path and holds no PyTorch (about 1 GB). For a GPU image with the full reader:
 
 ```bash
-docker build -t fugu-ocr:gpu --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124 --build-arg SERVE_ARGS="--reader full --gpu-mem-cap 4" .
+docker build -t fugu-ocr:gpu --build-arg EXTRA=full --build-arg SERVE_ARGS="--reader full --gpu-mem-cap 4" .
 docker run --gpus all -p 8000:8000 -e FUGU_OCR_TOKEN=change-me -v fugu-ocr-data:/data fugu-ocr:gpu
 ```
 
@@ -183,7 +191,7 @@ One GPU container with the same HTTP API. See the notes at the top of [`deploy/m
 ## Hugging Face
 
 - [`deploy/hf_endpoint/`](deploy/hf_endpoint): a custom handler for Inference Endpoints. Send `{"inputs": "<PDF as base64>"}`, get the pages back.
-- [`deploy/hf_space/`](deploy/hf_space): a small Gradio demo of the quick path for a CPU Space.
+- [`deploy/hf_space/`](deploy/hf_space): a small Gradio demo of the quick path for a CPU Space (base package, no PyTorch).
 
 ## Agent skill
 
@@ -199,7 +207,7 @@ You may not offer it to others as a hosted service or redistribute it; demos pub
 ## Development
 
 ```bash
-uv venv && uv pip install -e . pytest
+uv venv && uv pip install -e '.[full]' pytest       # or -e . for the base package; full-reader tests then skip
 FUGU_OCR_WEIGHTS=<release folder>/weights .venv/bin/python -m pytest    # runs the real command and the real server
 python tools/sync_from_release.py <release folder>     # update the reader's code; never edit src/fugu_ocr/_reader by hand
 python tools/make_sample.py                            # rewrite the demo's sample statement
