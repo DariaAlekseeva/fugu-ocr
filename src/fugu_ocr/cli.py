@@ -29,8 +29,7 @@ Weights are downloaded on first use to FUGU_OCR_HOME (default ~/.cache/fugu-ocr)
 FUGU_OCR_WEIGHTS=<folder> uses a local weights folder instead. FUGU_OCR_GPU=none keeps the readers off the GPU.
 """
 QUICK = ["--reader", "strip", "--device", "cpu"]
-FULL = ("uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr ..., "
-        "or pip install 'fugu-ocr[full] @ git+https://github.com/fugu-ai/fugu-ocr'")
+FULL = "uvx --from 'fugu-ocr[full]' fugu-ocr ..., or pip install 'fugu-ocr[full]'"
 PATH_OPTIONS = ("--json", "--file-list", "--output-dir", "--serve", "--submit", "--line-weights", "--strip-finder", "--strip-rec")
 READER_NAMES = {"full": "line", "small": "strip"}
 OWN_OPTIONS = ("--html", "--format")  # options of this command, not of the reader

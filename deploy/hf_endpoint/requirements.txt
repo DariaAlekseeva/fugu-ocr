@@ -1,1 +1,1 @@
-fugu-ocr[full] @ git+https://github.com/fugu-ai/fugu-ocr
+fugu-ocr[full]

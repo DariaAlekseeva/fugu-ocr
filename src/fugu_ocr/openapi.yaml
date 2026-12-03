@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fugu OCR
-  version: 0.1.0
+  version: 0.1.1
   description: >
     The HTTP service started by `fugu-ocr serve` (and by `fugu-ocr app`, which also serves its page at /). Reader options
     (which reader, device, text layer) are set when the service starts and apply to every request. If the service was

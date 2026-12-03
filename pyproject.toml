@@ -1,6 +1,6 @@
 [project]
 name = "fugu-ocr"
-version = "0.1.0"
+version = "0.1.1"
 description = "OCR for PDFs and scans, built for financial documents. Small enough to self-host."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -39,10 +39,9 @@ packages = ["src/fugu_ocr"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# When uv installs the full extra from source (uvx --from "git+...[full]", uv sync --extra full), torch comes from
-# PyTorch's CPU index on Linux, so it does not download the CUDA libraries. For a GPU on Linux add --no-sources:
-#   uv tool install --no-sources "git+https://github.com/fugu-ai/fugu-ocr[full]"
-# pip ignores this table and takes torch from PyPI.
+# When uv installs the full extra from this source tree (uv sync --extra full, uvx --from "git+...[full]"), torch comes
+# from PyTorch's CPU index on Linux, so it does not download the CUDA libraries; add --no-sources for the CUDA build.
+# Installs from PyPI ignore this table: there, Linux users add --index https://download.pytorch.org/whl/cpu themselves.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 

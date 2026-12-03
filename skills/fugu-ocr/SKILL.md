@@ -16,9 +16,9 @@ this machine; no document leaves it.
 
 ## Commands
 
-It needs `uv`. If `fugu-ocr` is not installed, put `uvx --from git+https://github.com/fugu-ai/fugu-ocr` in front of each command.
+It needs `uv`. If `fugu-ocr` is not installed, put `uvx` in front of each command (`uvx fugu-ocr ...`).
 That base package is small and has the quick path only. The full reader needs the extra:
-`uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr ...`. Without it, `--reader full`, `--layout` and
+`uvx --from 'fugu-ocr[full]' fugu-ocr ...` (on Linux without an NVIDIA GPU add `--index https://download.pytorch.org/whl/cpu`). Without it, `--reader full`, `--layout` and
 `--format markdown` stop with one line that says so.
 
 Use the command or the HTTP service (`fugu-ocr serve`), not `fugu-ocr app` or `fugu-ocr demo`: those open a page in a browser, for people.

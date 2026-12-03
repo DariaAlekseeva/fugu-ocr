@@ -17,7 +17,7 @@
 </div>
 
 ```bash
-uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo
+uvx fugu-ocr demo
 ```
 
 <div align="center">
@@ -51,17 +51,17 @@ You need [uv](https://docs.astral.sh/uv/) and nothing else.
 
 ```bash
 # 1. See it work: opens a page in your browser with a sample already read; drop your own PDFs on it
-uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo        # fugu-ocr app: the same page, without the sample
+uvx fugu-ocr demo        # fugu-ocr app: the same page, without the sample
 
 # 1b. The same statement as a scan (a picture, no text inside): this one is read by OCR
 curl -LO https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/scan.pdf
-uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr scan.pdf --html scan.html
+uvx fugu-ocr scan.pdf --html scan.html
 
 # 2. Your own PDF
-uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr statement.pdf --html statement.html
+uvx fugu-ocr statement.pdf --html statement.html
 
 # 3. Keep it
-uv tool install git+https://github.com/fugu-ai/fugu-ocr     # then the command is just: fugu-ocr
+uv tool install fugu-ocr     # then the command is just: fugu-ocr (or: pip install fugu-ocr)
 ```
 
 That installs a small package and 4 MB of weights, and runs the **quick path**: a small reader on the CPU. Where a PDF
@@ -71,8 +71,12 @@ picture, as in the scan above. The output says which, page by page.
 For scans, photographs, and whenever every figure matters, add the **full reader**:
 
 ```bash
-uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr statement.pdf --html statement.html
+uvx --from 'fugu-ocr[full]' fugu-ocr statement.pdf --html statement.html
 ```
+
+On Linux this brings PyTorch with NVIDIA's CUDA libraries, about 3.4 GB. On a Linux machine without an NVIDIA GPU,
+take PyTorch's CPU build instead (about 330 MB): add `--index https://download.pytorch.org/whl/cpu` to the `uvx` or `uv tool install`
+command, or `--extra-index-url https://download.pytorch.org/whl/cpu` to `pip install`.
 
 With the extra installed, `fugu-ocr` uses the full reader when the machine has a GPU and the quick path when it does
 not, and says which in one line. You can always choose: `fugu-ocr quick file.pdf`, `--reader full`, `--reader small`,
@@ -267,16 +271,17 @@ The full list, with numbers, is on the [model card](https://huggingface.co/fugu-
 
 ## Install size
 
-Measured in a clean `python:3.12-slim` container, first run from this repository with uv:
+Measured in a clean `python:3.12-slim` container, first run with uv:
 
 | | Download | uv cache afterwards | Time |
 |---|---|---|---|
 | Base package, first `fugu-ocr demo` | about 90 MB | about 0.55 GB | 4 to 6 s |
-| `[full]` on Linux (PyTorch's CPU build) | about 330 MB | about 2.3 GB | 14 s |
-| `[full]` with `--no-sources` (PyTorch from PyPI, with the CUDA libraries) | about 3.4 GB | about 11.6 GB | 64 s |
+| `[full]` on Linux with `--index https://download.pytorch.org/whl/cpu` (PyTorch's CPU build) | about 330 MB | about 2.3 GB | 14 s |
+| `[full]` on Linux, default (PyTorch with the CUDA libraries) | about 3.4 GB | about 11.6 GB | 64 s |
 
-When uv installs the `[full]` extra from this repository on Linux, PyTorch comes from its CPU index. **To use an NVIDIA
-GPU on Linux, add `--no-sources`**: `uv tool install --no-sources 'git+https://github.com/fugu-ai/fugu-ocr[full]'`.
+On Linux, `[full]` takes PyTorch with the CUDA libraries, which an NVIDIA GPU needs. **Without an NVIDIA GPU, use the CPU
+build**: `uv tool install --index https://download.pytorch.org/whl/cpu 'fugu-ocr[full]'`, or
+`pip install 'fugu-ocr[full]' --extra-index-url https://download.pytorch.org/whl/cpu`.
 The Docker GPU image and the Modal app below already use the CUDA build. On macOS there is one build and nothing to choose.
 
 ## Licence
