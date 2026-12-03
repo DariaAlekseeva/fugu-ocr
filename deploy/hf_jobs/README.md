@@ -1,7 +1,7 @@
 # Fugu OCR on Hugging Face Jobs
 
 Read a large batch of page images or PDFs on rented machines that start when you run the command and stop when the work is
-done. You pay per second; there is no service to keep running. Two scripts, the same apart from the reader:
+done. You pay by the minute; there is no service to keep running. Two scripts, the same apart from the reader:
 
 | Script | Reader | Machine (default) | Speed, measured |
 |---|---|---|---|
