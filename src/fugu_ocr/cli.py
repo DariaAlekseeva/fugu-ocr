@@ -23,6 +23,7 @@ Options:
   --no-table-rows      one table cell per line, instead of a row's label and figures on one line
   --device cuda|mps|cpu      --threads N
   --layout             label blocks (heading, text, table, ...) in reading order (full reader)
+  --charts             read the values of charts drawn in the PDF (bar, line, pie) into the --json records; beta
 fugu-ocr --reader-help prints every reader option. fugu-ocr --version prints the version.
 
 Weights are downloaded on first use to FUGU_OCR_HOME (default ~/.cache/fugu-ocr).
@@ -32,7 +33,7 @@ QUICK = ["--reader", "strip", "--device", "cpu"]
 FULL = "uvx --from 'fugu-ocr[full]' fugu-ocr ..., or pip install 'fugu-ocr[full]'"
 PATH_OPTIONS = ("--json", "--file-list", "--output-dir", "--serve", "--submit", "--line-weights", "--strip-finder", "--strip-rec")
 READER_NAMES = {"full": "line", "small": "strip"}
-OWN_OPTIONS = ("--html", "--format")  # options of this command, not of the reader
+OWN_OPTIONS = ("--html", "--format")  # options of this command, not of the reader (and --charts, which takes no value)
 
 
 @contextlib.contextmanager
@@ -174,7 +175,7 @@ def warn_unknown(args):
     known = set(re.findall(r"--[a-z][a-z0-9-]*", reader_doc()))
     for a in args:
         name = a.partition("=")[0]
-        if name.startswith("--") and name not in known and name not in OWN_OPTIONS:
+        if name.startswith("--") and name not in known and name not in OWN_OPTIONS + ("--charts",):
             print(f"fugu-ocr: warning: the reader does not know {name}; it will be ignored", file=sys.stderr)
 
 
@@ -263,7 +264,10 @@ def run_reader(args, capture=False):
 
 def read_command(args, quick=False):
     """fugu-ocr [quick] <pdf> [options]: run the reader, then write the HTML view if it was asked for."""
-    own = {}
+    own, with_charts = {}, "--charts" in args
+    args = [a for a in args if a != "--charts"]
+    if with_charts and not opt(args, "--json"):
+        sys.exit('fugu-ocr: --charts adds "charts" to the --json records: add --json out.jsonl')
     for name in OWN_OPTIONS:
         if name in args[:-1]:
             i = args.index(name); own[name] = args[i + 1]; args = args[:i] + args[i + 2:]
@@ -279,13 +283,18 @@ def read_command(args, quick=False):
     warn_unknown(args)
     if markdown and opt(args, "--reader", "line") != "line":
         sys.exit("fugu-ocr: --format markdown needs the full reader (add --reader full): the small reader has no layout step")
-    if not html and not markdown:
+    if not html and not markdown and not with_charts:
         return run_reader(args)[0]
     with tempfile.TemporaryDirectory() as tmp:
         records = opt(args, "--json")
         if not records:
             records = os.path.join(tmp, "pages.jsonl"); args += ["--json", records]
         status = run_reader(args, capture=markdown)[0]
+        if status == 0 and with_charts:
+            try:
+                add_charts(records, args[0])
+            except Exception as exc:  # the read succeeded; the records stay as the reader wrote them
+                print(f"fugu-ocr: charts were not added: {type(exc).__name__}: {exc}", file=sys.stderr)
         if status == 0:
             with open(records, encoding="utf-8") as f:
                 pages = [json.loads(line) for line in f]
@@ -297,6 +306,20 @@ def read_command(args, quick=False):
                 view.write(args[0], pages, html)
                 print(f"fugu-ocr: wrote {html}", file=sys.stderr)
     return status
+
+
+def add_charts(records, pdf):
+    """Add each page's charts to the JSONL file the reader wrote, in place; say on stderr what was found."""
+    from . import charts
+    with open(records, "rb") as f:
+        lines = charts.add(f.read().splitlines(), pdf)
+    with open(records + ".tmp", "wb") as f:
+        f.write(b"".join(line + b"\n" for line in lines))
+    os.replace(records + ".tmp", records)
+    found = [(json.loads(line)["page"], c) for line in lines for c in json.loads(line)["charts"]]
+    read_ = [f"page {p}: {c['kind']}" for p, c in found if "kind" in c]
+    print(f"fugu-ocr: charts: {'; '.join(read_) if read_ else 'none read'}"
+          + (f" ({len(found) - len(read_)} refused)" if len(found) > len(read_) else ""), file=sys.stderr)
 
 
 def demo(args):
@@ -344,6 +367,9 @@ def main(argv=None):
         print("fugu-ocr: note: this build has no --text-layer; quick uses the small reader alone", file=sys.stderr)
     modes = {"--file-list", "--submit", "--serve"} & {a.partition("=")[0] for a in args}
     if modes:  # the reader's batch and spool modes, as they are; the spool's client takes no reader options
+        if "--charts" in args:
+            print("fugu-ocr: --charts applies to one PDF at a time (and to the HTTP service's charts=true); ignored here", file=sys.stderr)
+            args = [a for a in args if a != "--charts"]
         if modes != {"--submit"}:
             args = choose(args, quick)
             warn_unknown(args)

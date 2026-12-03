@@ -91,9 +91,15 @@ not, and says which in one line. You can always choose: `fugu-ocr quick file.pdf
 | `--html out.html` | One self-contained file: each page with its boxes drawn on it, the text beside it, linked both ways on hover |
 | `--format markdown` | Headings, paragraphs and real tables as Markdown (full reader) |
 | `--table-columns` | Tab-separated columns, for pasting into a spreadsheet |
+| `--charts` (beta) | With `--json`: each page's `charts`, the values of the charts drawn in the PDF (see below) |
 
 Plain text keeps a row's label and figures together and does not align the columns. `--table-columns` aligns them and
 can put a figure in the wrong field on tables with empty or merged cells; check those against the `--html` view.
+
+**Charts (beta):** `--charts` reads the values of charts drawn in the PDF itself (bar, line, pie), in milliseconds on a
+CPU: each value measured from the drawing against the axis, checked against the number printed beside it, with the box
+of the mark it came from. It refuses rather than guesses (`{"region", "refused": why}`). Charts that are pictures (scans,
+screenshots) are not read. Beta: not yet for production use.
 
 ## Two readers
 
@@ -133,7 +139,7 @@ reports not used in development (91 documents, 31,986 numbers) with each, giving
 | | Command | Good for |
 |---|---|---|
 | Command line | `fugu-ocr statement.pdf` | Trying it, scripts, batch jobs |
-| Local app | `fugu-ocr app` | Trying it on your own documents in the browser |
+| Local app | `fugu-ocr app` | Trying it on your own documents in the browser: boxes of lines or characters, the JSON, charts, layout (full reader) |
 | Python | `from fugu_ocr import read` | Calling it from your own code |
 | Local HTTP service | `fugu-ocr serve` | Many documents; models stay loaded |
 | Docker | `docker build -t fugu-ocr .` | The same service in a container |
@@ -175,6 +181,7 @@ The models load once and stay loaded. It listens on 127.0.0.1 only. To listen el
 POST /v1/read             the PDF as the body -> {"id", "status": "done", "pages": [...]}   (waits; for small files)
 POST /v1/documents        the PDF as the body -> {"id", "status": "queued"}                 (returns at once)
 GET  /v1/documents/{id}   -> {"id", "status": "queued" | "reading" | "done" | "failed", "pages" or "error"}
+POST /v1/documents?charts=true   also read the charts drawn in the PDF into each page (beta)
 GET  /healthz, /docs, /openapi.yaml
 Authorization: Bearer <token> on the /v1 calls, when the service was started with FUGU_OCR_TOKEN set
 ```

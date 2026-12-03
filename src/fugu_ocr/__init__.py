@@ -1,5 +1,5 @@
 """Fugu OCR: a command line, a Python function and a small HTTP service around the Fugu OCR reader."""
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 def read(path, reader="auto", **options):
@@ -10,6 +10,7 @@ def read(path, reader="auto", **options):
     "full" (needs the extra, fugu-ocr[full]).
     options are the reader's command-line options with underscores for dashes: read(p, pages="1-3", threads=2,
     layout=True) passes --pages 1-3 --threads 2 --layout.
+    charts=True adds each page's "charts": the numbers of charts drawn as vectors in the PDF (fugu-ocr --charts).
 
     Each call starts the reader in a process of its own (the models load every time), so for many documents use the
     HTTP service (`fugu-ocr serve`) or the command's --file-list. Raises RuntimeError if the PDF cannot be read.
@@ -18,6 +19,7 @@ def read(path, reader="auto", **options):
     from . import cli
     if reader not in ("auto", "quick", "full"):
         raise ValueError('reader must be "auto", "quick" or "full"')
+    with_charts = options.pop("charts", False)
     args = [os.fspath(path)] + (["--reader", "line"] if reader == "full" else [])
     for name, value in options.items():
         if value is not False and value is not None:
@@ -32,5 +34,12 @@ def read(path, reader="auto", **options):
         done = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
         if done.returncode or not os.path.exists(out):
             raise RuntimeError(f"fugu-ocr could not read {path}: {done.stderr.strip()[-2000:]}")
-        with open(out, encoding="utf-8") as f:
-            return [json.loads(line) for line in f]
+        with open(out, "rb") as f:
+            lines = f.read().splitlines()
+        if with_charts:
+            from . import charts
+            try:
+                lines = charts.add(lines, os.fspath(path))
+            except Exception:  # a chart failure never fails the read: the pages come without "charts"
+                pass
+        return [json.loads(line) for line in lines]

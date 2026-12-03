@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Fugu OCR
-  version: 0.1.1
+  version: 0.1.2
   description: >
     The HTTP service started by `fugu-ocr serve` (and by `fugu-ocr app`, which also serves its page at /). Reader options
     (which reader, device, text layer) are set when the service starts and apply to every request. If the service was
@@ -53,11 +53,12 @@ paths:
                 properties:
                   reader: {type: string, description: "The reader that runs, in words"}
                   other: {type: string, description: "How to run the other reader, in words"}
+                  layout: {type: boolean, description: "Whether POST /v1/documents/{id}/layout can run here (the full reader)"}
                   documents: {type: array, items: {$ref: "#/components/schemas/Summary"}}
         "401": {$ref: "#/components/responses/Error"}
     post:
       summary: Queue a PDF and return at once
-      parameters: [{$ref: "#/components/parameters/Name"}]
+      parameters: [{$ref: "#/components/parameters/Name"}, {$ref: "#/components/parameters/Charts"}]
       requestBody: {$ref: "#/components/requestBodies/Pdf"}
       responses:
         "202":
@@ -91,10 +92,40 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Summary"}}}
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/layout:
+    post:
+      summary: Read a finished document again with --layout (full reader only), in the background
+      description: >
+        --layout labels blocks (heading, text, table, ...) in reading order. It changes the lines the blocks point to (table
+        rows are not joined), so this second reading is kept apart from the first: GET .../pages/{page}?layout=true.
+        Its progress is the "layout" field of the summary. The request body, if any, is ignored.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "202":
+          description: Started, or already under way or done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  layout: {type: string, enum: [reading, done]}
+        "400":
+          description: This service runs the small reader, which has no layout step (layout needs fugu-ocr[full])
+          content: {application/json: {schema: {type: object, required: [error], properties: {error: {type: string}}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /v1/documents/{id}/pages/{page}:
     get:
       summary: The record of one page of a finished document
-      parameters: [{$ref: "#/components/parameters/Id"}, {$ref: "#/components/parameters/PageNumber"}]
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+        - {$ref: "#/components/parameters/PageNumber"}
+        - name: layout
+          in: query
+          description: true for the page's record from the --layout reading (POST /v1/documents/{id}/layout); 404 until it is done
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The page, as in the pages of GET /v1/documents/{id}
@@ -153,6 +184,7 @@ paths:
           description: Seconds to wait before answering 202 (default 60, at most 3600)
           schema: {type: number, default: 60}
         - {$ref: "#/components/parameters/Name"}
+        - {$ref: "#/components/parameters/Charts"}
       requestBody: {$ref: "#/components/requestBodies/Pdf"}
       responses:
         "200":
@@ -174,6 +206,13 @@ components:
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{32}$"}}
     PageNumber: {name: page, in: path, required: true, description: "Counted from 1", schema: {type: integer, minimum: 1}}
+    Charts:
+      name: charts
+      in: query
+      description: >
+        Beta, not yet for production use. true: also read the values of the charts drawn in the PDF (bar, line, pie;
+        not charts that are pictures) into each page's "charts". The document is done once they are added. Off by default.
+      schema: {type: boolean, default: false}
     Name:
       name: name
       in: query
@@ -224,6 +263,8 @@ components:
         pages_read: {type: integer, description: "While reading: pages read so far"}
         error: {type: string, description: "When failed"}
         page: {type: integer, nullable: true, description: "When failed: the page that failed, if one did"}
+        charts: {type: string, enum: [reading], description: "While the charts are added (charts=true): the reader is done"}
+        layout: {type: string, enum: [reading, done, failed], description: "The --layout reading, once asked for"}
     Document:
       type: object
       required: [id, status]
@@ -256,5 +297,24 @@ components:
               box: {type: array, items: {type: number}, minItems: 4, maxItems: 4, description: "x0, y0, x1, y1 in PDF points from the top-left corner"}
         chars:
           description: Full reader only; boxes are estimates
+          type: array
+          items: {type: object, additionalProperties: true}
+        blocks:
+          description: With --layout (full reader) only; blocks in reading order, each with the indexes of its lines
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              label: {type: string, description: "Title, Section-header, Text, List-item, Table, Picture, Caption, Footnote, Formula, Page-header, Page-footer or Outside"}
+              conf: {type: number}
+              box: {type: array, items: {type: number}, minItems: 4, maxItems: 4}
+              lines: {type: array, items: {type: integer}}
+        charts:
+          description: >
+            Beta (charts=true only). The charts drawn on the page. A read chart: "region", "kind" (bars, lines, bars and
+            lines, pie), "bars" / "lines" / "pie" (each value with the box of its mark, "measured", "printed" if a number
+            is printed beside it, and "agrees"), "scale", "check" [agree, of], "notes". A region that looked like a chart
+            but was not read: {"region", "refused": why}. Boxes in PDF points from the top-left corner.
           type: array
           items: {type: object, additionalProperties: true}

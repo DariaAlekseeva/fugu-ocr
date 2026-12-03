@@ -153,3 +153,26 @@ def test_a_document_its_pdf_and_its_pictures_are_deleted_after_keep_hours(tmp_pa
         proc.terminate()
         proc.wait(120)
     assert left == []
+
+
+def test_a_page_record_has_no_charts_unless_asked(app):
+    """The JSON of the API stays what the reader wrote; charts=true is opt-in."""
+    doc = read(app, open(os.path.join(os.path.dirname(__file__), "data", "bar_chart.pdf"), "rb").read())
+    _, record = call(app, "GET", f"/v1/documents/{doc}/pages/1", token=None)
+    assert "charts" not in record
+
+
+def test_charts_true_adds_the_charts_before_the_document_is_done(app):
+    _, queued = call(app, "POST", "/v1/documents?charts=true", open(os.path.join(os.path.dirname(__file__), "data", "bar_chart.pdf"), "rb").read(), token=None)
+    for _ in range(1200):
+        _, body = call(app, "GET", f"/v1/documents/{queued['id']}", token=None)
+        if body["status"] not in ("queued", "reading"):
+            break
+        time.sleep(0.05)
+    assert [len(c["bars"]) for c in body["pages"][0]["charts"]] == [4]
+
+
+def test_layout_is_refused_on_the_quick_path(app, sample):
+    """The page shows the Layout switch disabled from this, and the API says why instead of starting a reader that cannot run."""
+    status, body = call(app, "POST", f"/v1/documents/{sample}/layout", b"", token=None)
+    assert (status, call(app, "GET", "/v1/documents", token=None)[1]["layout"]) == (400, False), body

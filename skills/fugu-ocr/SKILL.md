@@ -46,7 +46,9 @@ fugu-ocr report.pdf --reader full --pages 1-5 --json out.jsonl
 Useful options: `--pages A-B` (counted from 1), `--threads N`, `--device cuda|mps|cpu`, `--layout` (full reader only:
 adds `blocks` labelled heading, text, table, ... in reading order), `--format markdown` (full reader only: headings,
 paragraphs and tables as Markdown on standard output), `--html out.html` (one file showing each page with the boxes
-of the lines read, for a person to check). Put the PDF before or after the options.
+of the lines read, for a person to check), `--charts` with `--json` (beta: adds `charts`, the values of bar, line and pie
+charts drawn in the PDF, each with its mark's box and whether it agrees with the printed number; refuses rather than
+guesses; charts that are pictures are not read). Put the PDF before or after the options.
 `fugu-ocr --reader-help` prints every option. The first run downloads weights (about 4 MB for `quick`, about 150 MB for the
 full reader).
 

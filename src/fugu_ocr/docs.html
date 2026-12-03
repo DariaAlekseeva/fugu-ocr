@@ -34,6 +34,8 @@ curl -s <span class="o"></span>/v1/documents/&lt;id&gt;                         
 <tr><td><code>GET /v1/documents/{id}/pages/{n}</code></td><td>the record of page n of a finished document</td></tr>
 <tr><td><code>GET /v1/documents/{id}/pages/{n}.jpg</code></td><td>a picture of page n (made when first asked for; its size in points in <code>X-Page-Width</code>, <code>X-Page-Height</code>)</td></tr>
 <tr><td><code>GET /v1/documents/{id}/text</code>, <code>/jsonl</code>, <code>/html</code></td><td>a finished document's text, page records, or HTML view, as a file</td></tr>
+<tr><td><code>POST /v1/documents?charts=true</code></td><td>beta: also read the values of the charts drawn in the PDF into each page's <code>charts</code></td></tr>
+<tr><td><code>POST /v1/documents/{id}/layout</code></td><td>full reader: read the document again with <code>--layout</code>; then <code>GET .../pages/{n}?layout=true</code></td></tr>
 <tr><td><code>GET /healthz</code></td><td>whether the reader is running</td></tr>
 <tr><td><code>GET /openapi.yaml</code></td><td>the description of this API</td></tr>
 </table>

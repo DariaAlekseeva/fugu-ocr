@@ -3,9 +3,9 @@
 <title>Fugu OCR</title><link rel="icon" href="data:,">
 <style>
 :root { color-scheme: light dark; --bg: #EEF1F5; --fg: #0E1B2A; --dim: #50606f; --card: #fff; --edge: #c9d1db;
-  --accent: #1F7A8C; --on-accent: #fff; --hot: #b97f00; --hot-bg: rgba(224, 161, 0, .22); --bad: #a3261c; --box: #1F7A8C; }
+  --accent: #1F7A8C; --on-accent: #fff; --hot: #b97f00; --hot-bg: rgba(224, 161, 0, .22); --bad: #a3261c; --box: #1F7A8C; --chart: #7a3ad8; }
 @media (prefers-color-scheme: dark) { :root { --bg: #0E1B2A; --fg: #E6EBF1; --dim: #9fb0c0; --card: #16273a; --edge: #2f4458;
-  --accent: #58b9cb; --on-accent: #0E1B2A; --hot: #E0A100; --hot-bg: rgba(224, 161, 0, .28); --bad: #ff9488; --box: #1F7A8C; } }
+  --accent: #58b9cb; --on-accent: #0E1B2A; --hot: #E0A100; --hot-bg: rgba(224, 161, 0, .28); --bad: #ff9488; --box: #1F7A8C; --chart: #8a3ffc; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -49,6 +49,16 @@ aside { display: grid; gap: 12px; position: sticky; top: 12px; }
 rect.l { fill: transparent; stroke: var(--box); stroke-width: 1; vector-effect: non-scaling-stroke; cursor: pointer; }
 rect.l.on { stroke: #c98a00; stroke-width: 2.5; fill: rgba(224, 161, 0, .25); }
 rect.c { fill: none; stroke: #c98a00; stroke-width: .6; vector-effect: non-scaling-stroke; pointer-events: none; }
+rect.c.all { stroke: #c98a00; stroke-width: .8; }
+svg.chars rect.l:not(.on) { stroke-opacity: .25; }
+rect.b { fill: transparent; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+rect.b.on { stroke-width: 3; }
+rect.ch { fill: none; stroke: var(--chart); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: visibleStroke; }
+rect.ch.no { stroke: var(--hot); stroke-dasharray: 6 4; }
+rect.ch.none { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 2 3; }
+rect.mk { fill: rgba(138, 63, 252, .3); stroke: var(--chart); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+svg text { font-family: system-ui, sans-serif; font-weight: 600; fill: #fff; pointer-events: none; }
+svg g.tag rect { cursor: help; }
 .txt { background: var(--card); border: 1px solid var(--edge); padding: 10px 8px; font: 12.5px/1.55 ui-monospace, Menlo, Consolas, monospace; min-width: 0; }
 /* a long line wraps inside the pane and its continuation is indented, so that it still reads as one line */
 .txt div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 4px 0 2.5ch; text-indent: -2ch; border-radius: 3px; min-height: 1.55em; }
@@ -57,6 +67,36 @@ rect.c { fill: none; stroke: #c98a00; stroke-width: .6; vector-effect: non-scali
 .txt div.on { background: var(--hot-bg); }
 .txt span.on { background: rgba(224, 161, 0, .5); }
 .txt .low { color: var(--dim); }
+.seg { display: inline-flex; align-items: center; gap: 0; }
+.seg > span { margin-right: 6px; color: var(--dim); font-size: 12.5px; }
+.seg button { border-radius: 0; padding: 3px 10px; }
+.seg button + button { margin-left: -1px; }
+.seg button:first-of-type { border-radius: 6px 0 0 6px; }
+.seg button:last-of-type { border-radius: 0 6px 6px 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.hint { color: var(--dim); font-size: 12.5px; }
+.side { min-width: 0; display: grid; gap: 6px; }
+.side .bar { margin: 0; }
+.txt { position: relative; }
+.json { max-height: 80vh; overflow: auto; }
+.json div { padding-left: 6ch; text-indent: -6ch; }  /* a wrapped row goes on two characters further in than it starts */
+.json div.top { padding-left: 4ch; text-indent: -4ch; }
+.json button { font: inherit; padding: 0 6px; margin: 2px 0; }
+.blk { margin: 0 0 8px; border-left: 3px solid; padding-left: 6px; border-radius: 0; }
+.blk b { font: 600 11px system-ui, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.blk.on { background: var(--hot-bg); }
+.charts { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.charts section { margin: 0 0 14px; }
+.charts h3 { font-size: 14px; margin: 0 0 2px; }
+.charts p, .charts ul { margin: 2px 0 6px; color: var(--dim); }
+.charts ul { padding-left: 18px; }
+.charts table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.charts th, .charts td { text-align: left; padding: 2px 6px 2px 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
+.charts td.n { text-align: right; white-space: nowrap; }
+.charts th { overflow-wrap: normal; white-space: nowrap; }
+.charts tr.on td { background: var(--hot-bg); }
+.charts .no h3 { color: var(--hot); }
+.sw { display: inline-block; width: .8em; height: .8em; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--edge); }
 #empty { color: var(--dim); background: var(--card); border: 1px solid var(--edge); border-radius: 10px; padding: 28px 20px; }
 #empty.failed { color: var(--bad); }
 [hidden] { display: none !important; }
@@ -105,9 +145,18 @@ rect.c { fill: none; stroke: #c98a00; stroke-width: .6; vector-effect: non-scali
         <button id="wide" type="button" aria-pressed="false">Larger picture</button>
       </div>
       <nav id="strip" aria-label="Pages"></nav>
+      <div class="bar">
+        <span class="seg" id="boxes" role="group" aria-label="Boxes"><span>Boxes</span><button type="button" data-v="lines">lines</button><button type="button" data-v="chars">characters</button></span>
+        <span class="seg"><button type="button" id="layout" aria-pressed="false" title="Blocks (heading, text, table, ...) in reading order, from the full reader's layout model">Layout</button></span>
+        <span class="hint" id="vnote"></span>
+      </div>
       <div class="page" id="page">
         <div class="pic"><img id="img" alt=""><svg id="svg" preserveAspectRatio="none"></svg></div>
-        <div class="txt" id="txt"></div>
+        <div class="side">
+          <div class="bar"><span class="seg" id="panels" role="group" aria-label="Panel"><button type="button" data-v="text">Text</button><button type="button" data-v="json">JSON</button><button type="button" data-v="charts" id="charts-tab">Charts (beta)</button></span>
+            <button type="button" id="copy-json" hidden title="The page's record, exactly as the API returns it">Copy JSON</button></div>
+          <div class="txt" id="txt"></div>
+        </div>
       </div>
     </div>
   </section>
@@ -135,7 +184,7 @@ async function add(files) {
     if (!/\.(pdf|png|jpe?g)$/i.test(file.name) && !/^(application\/pdf|image\/(png|jpeg))$/.test(file.type)) { refused.push(file.name + " is not a PDF, PNG or JPEG."); continue; }
     if (file.size > FACTS.max_mb * 1e6) { refused.push(file.name + " is " + (file.size / 1e6).toFixed(1) + " MB; the limit is " + FACTS.max_mb + " MB."); continue; }
     try {
-      const r = await fetch("/v1/documents?name=" + encodeURIComponent(file.name), { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+      const r = await fetch("/v1/documents?charts=true&name=" + encodeURIComponent(file.name), { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
       const body = await r.json();
       if (!r.ok) { refused.push(file.name + ": " + (body.error || "refused (" + r.status + ")") + "."); continue; }
       first = first || body.id;
@@ -177,11 +226,11 @@ async function refresh() {
   clearTimeout(timer);
   try {
     const body = await (await fetch("/v1/documents")).json();
-    docs = body.documents; $("reader").textContent = body.reader + "."; $("other").textContent = body.other;
+    docs = body.documents; $("reader").textContent = body.reader + "."; $("other").textContent = body.other; FACTS.layout = body.layout; FACTS.layout_note = body.layout_note; layoutSwitch();
     if (!sel.d && docs.length) sel = { d: docs[docs.length - 1].id, p: 1 };
     drawList(); draw();
   } catch (e) { say("The service does not answer. Is fugu-ocr still running?"); }
-  if (docs.some(d => d.status === "queued" || d.status === "reading")) timer = setTimeout(refresh, 700);
+  if (docs.some(d => d.status === "queued" || d.status === "reading" || d.layout === "reading")) timer = setTimeout(refresh, 700);
 }
 
 /* ---- the viewer ---- */
@@ -200,34 +249,182 @@ function rect(svg, b, cls) {
   r.setAttribute("x", b[0]); r.setAttribute("y", b[1]); r.setAttribute("width", b[2] - b[0]); r.setAttribute("height", b[3] - b[1]);
   r.setAttribute("class", cls); svg.appendChild(r); return r;
 }
-function drawText(page) {
+/* ---- what the picture and the panel show: cur is the page on screen, view what the user chose ---- */
+let cur = null, view = { panel: "text", boxes: "lines", layout: false };
+const asked = new Set();  // documents whose layout reading this page has asked for
+const LABELS = { Title: "#c2185b", "Section-header": "#d84315", Text: "#1F7A8C", "List-item": "#2e7d32", Table: "#6a1b9a", Picture: "#5d4037",
+  Caption: "#ad8a00", Footnote: "#546e7a", Formula: "#0277bd", "Page-header": "#78909c", "Page-footer": "#78909c", Outside: "#9e9e9e" };
+const NOT_A_CHART = "no bars, lines or pie found";  // a cluster of drawings (rules, frames) that held no chart: not shown as one
+const REASONS = [  // the reader's reasons, shorter, for people (the JSON keeps the reader's words)
+  [/^bars or lines found, but no value axis/, "no value axis, and no printed numbers to measure the marks against"],
+  [/^two different value axes/, "two value axes: it cannot tell which one the marks are measured on"],
+  [/^the only value axis found stands far/, "the value axis stands too far from the marks"],
+  [/^printed numbers disagree with the geometry on (\d+) of (\d+)/, "the printed numbers disagree with the drawing on $1 of $2 marks (a table, or the wrong axis?)"],
+  [/^a tick label within the \w+' range does not fit/, "an axis label does not fit the axis (a broken axis?)"],
+  [/^the axis labels are set at an angle/, "the axis labels are slanted and there are no tick marks to place them by"],
+  [/^took too long/, "reading this page's charts took too long (over 5 s)"],
+  [/^(error|the chart reader failed)/, "the chart reader failed on it"],
+];
+const plain = why => {
+  for (const [re, text] of REASONS) if (re.test(why)) why = why.replace(new RegExp(re.source + "[^]*"), text);  // the whole reason, not its start
+  return why.charAt(0).toUpperCase() + why.slice(1);
+};
+const num = v => v == null ? "" : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en") : String(+(+v).toPrecision(4));
+const marks = c => c.bars ? c.bars.length : c.pie ? c.pie.length : (c.lines || []).reduce((n, l) => n + l.points.length, 0);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function tag(svg, b, text, colour, tip) {  // a small label on the picture, sized in screen pixels whatever the page's size
+  const u = svg.viewBox.baseVal.width / Math.max(svg.clientWidth, 1), h = 13 * u, t = document.createElementNS(NS, "text"), bg = document.createElementNS(NS, "rect");
+  const g = document.createElementNS(NS, "g"), title = document.createElementNS(NS, "title");
+  g.setAttribute("class", "tag"); title.textContent = tip || text; g.appendChild(title);
+  t.textContent = text; t.setAttribute("font-size", 9.5 * u); t.setAttribute("x", b[0] + 3 * u); t.setAttribute("y", Math.max(b[1], h) - 3.5 * u);
+  bg.setAttribute("x", b[0]); bg.setAttribute("y", Math.max(b[1], h) - h); bg.setAttribute("height", h); bg.setAttribute("width", (text.length * 5.6 + 6) * u);
+  bg.setAttribute("fill", colour); bg.setAttribute("fill-opacity", .8); if (!tip) bg.style.pointerEvents = "none";
+  g.append(bg, t); svg.appendChild(g);
+}
+function render() {
   const svg = $("svg"), txt = $("txt");
   svg.replaceChildren(); txt.replaceChildren();
+  for (const b of $("panels").querySelectorAll("button[data-v]")) b.setAttribute("aria-pressed", String(b.dataset.v === view.panel));
+  if (!cur) return;
+  const page = cur.page, hasChars = (page.chars || []).some(c => c.box), boxes = hasChars ? view.boxes : "lines";
+  $("boxes").hidden = !hasChars;  // character boxes come with pages the full reader read from the picture only
+  for (const b of $("boxes").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.v === boxes));
+  const found = (page.charts || []).filter(c => c.refused !== NOT_A_CHART), nread = found.filter(c => !c.refused).length;
+  $("charts-tab").textContent = "Charts (beta)" + (found.length ? " · " + nread + (found.length > nread ? "/" + found.length : "") : "");
+  $("copy-json").hidden = view.panel !== "json";
+  // every region the chart reader looked at, first, so that the lines stay on top of them
+  const tip = c => c.refused === NOT_A_CHART ? "Drawn region looked at for a chart: no bars, lines or pie in it"
+    : c.refused ? "Chart found, not read: " + plain(c.refused) : "Chart: " + c.kind + ", " + marks(c) + " values";
+  for (const c of page.charts || []) {
+    if (c.refused !== NOT_A_CHART || !c.region) continue;
+    const r = rect(svg, c.region, "ch none"), title = document.createElementNS(NS, "title"); title.textContent = tip(c); r.appendChild(title);
+  }
+  const chartRects = found.map(c => {
+    const r = rect(svg, c.region || [0, 0, 0, 0], "ch" + (c.refused ? " no" : "")), title = document.createElementNS(NS, "title");
+    title.textContent = tip(c); r.appendChild(title); return r;
+  });
+  const blocks = view.layout && page.blocks ? page.blocks : null;
+  const blockRects = (blocks || []).map(b => { const r = rect(svg, b.box, "b"); r.style.stroke = LABELS[b.label] || "#888"; return r; });
+  const links = {};  // line index -> the things that show it: its box, its text cell, its JSON row
+  const on = (i, yes) => {
+    const k = links[i]; if (!k) return;
+    for (const e of k.els) e.classList.toggle("on", yes);
+    if (yes) k.marks = (k.chars || []).map(b => rect(svg, b, "c")); else (k.marks || []).forEach(m => m.remove());
+    if (yes && view.panel === "json" && k.json) { const pane = txt, row = k.json; if (row.offsetTop < pane.scrollTop || row.offsetTop > pane.scrollTop + pane.clientHeight - 20) pane.scrollTop = row.offsetTop - pane.clientHeight / 2; }
+  };
   const chars = {};
   for (const c of page.chars || []) if (c.box && !c.dropped && c.line != null) (chars[c.line] = chars[c.line] || []).push(c.box);
-  let row = null, last;
   (page.lines || []).forEach((line, i) => {
     if (!line.box || !line.text) return;
-    const r = rect(svg, line.box, "l"), cell = document.createElement("span");
-    if (line.row == null || line.row !== last || !row) { row = document.createElement("div"); row.boxes = []; txt.appendChild(row); }
+    const r = rect(svg, line.box, "l");
+    links[i] = { els: [r], chars: boxes === "chars" ? [] : chars[i] };
+    r.addEventListener("mouseenter", () => on(i, true)); r.addEventListener("mouseleave", () => on(i, false));
+    r.addEventListener("click", () => {
+      const k = links[i];
+      if (view.panel === "json" && k.json) txt.scrollTop = k.json.offsetTop - txt.clientHeight / 2;
+      else if (view.panel === "text" && k.row) k.row.scrollIntoView({ block: "nearest" });
+    });
+  });
+  svg.classList.toggle("chars", boxes === "chars");
+  if (boxes === "chars") for (const c of page.chars || []) if (c.box && !c.dropped) rect(svg, c.box, "c all");
+  chartRects.forEach((r, k) => { const c = found[k]; if (c.region) tag(svg, c.region, c.refused ? "chart found, not read" : "chart: " + c.kind + ", " + marks(c) + " values", c.refused ? "#9a6a00" : "#7a3ad8", tip(c)); });
+  (blocks || []).forEach(b => tag(svg, b.box, b.label, LABELS[b.label] || "#888"));
+  if (view.panel === "json") drawJson(txt, cur, links, on);
+  else if (view.panel === "charts") drawCharts(txt, page, found, svg);
+  else if (blocks) drawBlocks(txt, page, blocks, blockRects, links, on);
+  else drawText(txt, page, links, on);
+  txt.classList.toggle("json", view.panel === "json");
+  txt.classList.toggle("charts", view.panel === "charts");
+}
+function drawText(txt, page, links, on) {
+  let row = null, last;
+  (page.lines || []).forEach((line, i) => {
+    if (!links[i]) return;
+    const cell = el("span", line.conf < 0.8 ? "low" : "", line.text);
+    if (line.row == null || line.row !== last || !row) { row = el("div"); row.lines = []; txt.appendChild(row); }
     else row.appendChild(document.createTextNode("  "));  // copied text keeps the cells apart (the border below shows them)
     last = line.row == null ? null : line.row;
-    cell.textContent = line.text; cell.title = "confidence " + line.conf; if (line.conf < 0.8) cell.className = "low";
-    row.appendChild(cell); row.boxes.push(r);
-    const mine = row; let marks = [];
-    const on = () => { r.classList.add("on"); cell.classList.add("on"); mine.classList.add("on"); marks = (chars[i] || []).map(b => rect(svg, b, "c")); };
-    const off = () => { r.classList.remove("on"); cell.classList.remove("on"); mine.classList.remove("on"); marks.forEach(c => c.remove()); };
-    for (const el of [r, cell]) { el.addEventListener("mouseenter", on); el.addEventListener("mouseleave", off); }
-    r.addEventListener("click", () => mine.scrollIntoView({ block: "nearest" }));
+    cell.title = "confidence " + line.conf; row.appendChild(cell); row.lines.push(i);
+    links[i].els.push(cell); links[i].row = row;
+    cell.addEventListener("mouseenter", () => on(i, true)); cell.addEventListener("mouseleave", () => on(i, false));
   });
   for (const d of txt.children) {
-    d.addEventListener("mouseenter", () => { d.classList.add("on"); d.boxes.forEach(r => r.classList.add("on")); });
-    d.addEventListener("mouseleave", () => { d.classList.remove("on"); d.boxes.forEach(r => r.classList.remove("on")); });
+    d.addEventListener("mouseenter", () => { d.classList.add("on"); d.lines.forEach(i => links[i].els[0].classList.add("on")); });
+    d.addEventListener("mouseleave", () => { d.classList.remove("on"); d.lines.forEach(i => links[i].els[0].classList.remove("on")); });
   }
-  if (!txt.children.length) { const d = document.createElement("div"); d.textContent = page.text || "(no text on this page)"; d.boxes = []; txt.appendChild(d); }
-  // the reader says where a page's text came from; the full reader's records do not, and then this says nothing rather than guess
-  const path = { text_layer: "text from the PDF", "text_layer+pixels": "text from the PDF, parts read from the picture", ocr: "read from the picture" }[page.path] || "";
-  $("path").textContent = path; $("path").hidden = !path;
+  if (!txt.children.length) txt.appendChild(el("div", "", page.text || "(no text on this page)"));
+}
+function drawBlocks(txt, page, blocks, blockRects, links, on) {  // the layout reading: blocks in reading order, each with its lines
+  blocks.forEach((b, k) => {
+    const d = el("div", "blk"); d.style.borderColor = LABELS[b.label] || "#888";
+    d.append(el("b", "", b.label));
+    for (const i of b.lines) {
+      const line = page.lines[i]; if (!line || !line.text) continue;
+      const row = el("div", line.conf < 0.8 ? "low" : "", line.text); d.appendChild(row);
+      if (links[i]) { links[i].els.push(row); links[i].row = row; row.addEventListener("mouseenter", () => on(i, true)); row.addEventListener("mouseleave", () => on(i, false)); }
+    }
+    d.addEventListener("mouseenter", () => { d.classList.add("on"); blockRects[k].classList.add("on"); });
+    d.addEventListener("mouseleave", () => { d.classList.remove("on"); blockRects[k].classList.remove("on"); });
+    txt.appendChild(d);
+  });
+}
+const compact = v => Array.isArray(v) ? "[" + v.map(compact).join(", ") + "]"  // one line, spaced as the reader writes it
+  : v && typeof v === "object" ? "{" + Object.entries(v).map(([k, x]) => JSON.stringify(k) + ": " + compact(x)).join(", ") + "}" : JSON.stringify(v);
+function drawJson(txt, shown, links, on) {
+  // the record as the API returns it, one line object (or character, block, chart) to a row; long lists of characters folded
+  const page = shown.page, keys = Object.keys(page);
+  txt.appendChild(el("div", "top", "{"));
+  keys.forEach((key, n) => {
+    const v = page[key], comma = n < keys.length - 1 ? "," : "";
+    if (!Array.isArray(v) || !v.length) { txt.appendChild(el("div", "top", "  " + JSON.stringify(key) + ": " + compact(v) + comma)); return; }
+    txt.appendChild(el("div", "top", "  " + JSON.stringify(key) + ": ["));
+    const rows = v.map((item, i) => {
+      const d = el("div", "", "    " + compact(item) + (i < v.length - 1 ? "," : ""));
+      if (key === "lines" && links[i]) { links[i].els.push(d); links[i].json = d; d.addEventListener("mouseenter", () => on(i, true)); d.addEventListener("mouseleave", () => on(i, false)); }
+      return d;
+    });
+    if (key === "chars" && v.length > 40) {
+      const more = el("button", "", "show " + v.length + " characters"); more.type = "button";
+      const holder = el("div"); holder.appendChild(more); txt.appendChild(holder);
+      more.addEventListener("click", () => holder.replaceWith(...rows));
+    } else txt.append(...rows);
+    txt.appendChild(el("div", "top", "  ]" + comma));
+  });
+  txt.appendChild(el("div", "top", "}"));
+}
+function drawCharts(txt, page, found, svg) {
+  if (!page.charts) { txt.appendChild(el("p", "", "Charts were not read for this document.")); return; }
+  const others = page.charts.length - found.length;
+  if (!found.length) txt.appendChild(el("p", "", "No chart drawn on this page. Charts that are pictures (scans, screenshots) are not read."));
+  const mark = (tr, box) => { let m = null; tr.addEventListener("mouseenter", () => { tr.classList.add("on"); m = rect(svg, box, "mk"); }); tr.addEventListener("mouseleave", () => { tr.classList.remove("on"); if (m) m.remove(); }); };
+  const table = (head, rows) => {
+    const t = el("table"), h = el("tr"); head.forEach((x, i) => h.appendChild(el("th", "", x))); t.appendChild(h);
+    for (const [cells, box] of rows) { const tr = el("tr"); cells.forEach((x, i) => tr.appendChild(el("td", i ? "n" : "", x))); if (box) mark(tr, box); t.appendChild(tr); }
+    return t;
+  };
+  const ok = a => a === true ? "✓ agrees" : a === false ? "✗ differs" : "";
+  found.forEach((c, k) => {
+    const sec = el("section", c.refused ? "no" : "");
+    const box = c.region; sec.addEventListener("mouseenter", () => { const r = svg.querySelectorAll("rect.ch")[k]; if (r) r.style.strokeWidth = 4; });
+    sec.addEventListener("mouseleave", () => { const r = svg.querySelectorAll("rect.ch")[k]; if (r) r.style.strokeWidth = ""; });
+    if (c.refused) { sec.append(el("h3", "", "Chart found, not read"), el("p", "", plain(c.refused) + ".")); txt.appendChild(sec); return; }
+    sec.appendChild(el("h3", "", c.kind.charAt(0).toUpperCase() + c.kind.slice(1) + ", " + marks(c) + " values"));
+    const how = { ticks: "Measured against the axis.", "printed values": "No axis: the scale was fitted to the printed numbers." }[c.scale] || "";
+    const check = c.check ? " Printed and measured agree on " + c.check[0] + " of " + c.check[1] + "." : "";
+    if (how || check) sec.appendChild(el("p", "", how + check));
+    if (c.bars) sec.appendChild(table(["Label", "Value", "Printed", "Measured", ""], c.bars.map(b => [[b.label || "", num(b.value), b.printed || "", num(b.measured), ok(b.agrees)], b.box])));
+    (c.lines || []).forEach((l, n) => {
+      const p = el("p"), sw = el("span", "sw"); sw.style.background = "rgb(" + (l.colour || [.5, .5, .5]).map(x => Math.round(x * 255)).join(",") + ")";
+      p.append(sw, "Line " + (n + 1)); sec.appendChild(p);
+      sec.appendChild(table(["Point", "Value", "Printed", "Measured", ""], l.points.map((q, i) => [[q.label || String(i + 1), num(q.value), q.printed || "", num(q.measured), ok(q.agrees)], [q.x - 3, q.y - 3, q.x + 3, q.y + 3]])));
+    });
+    if (c.pie) sec.appendChild(table(["Slice", "Share", "Printed", ""], c.pie.map((s, i) => [[s.label || String(i + 1), (100 * s.share).toFixed(1) + " %", s.printed || "", ok(s.agrees)], s.box])));
+    if (c.notes && c.notes.length) { const ul = el("ul"); c.notes.forEach(x => ul.appendChild(el("li", "", x))); sec.appendChild(ul); }
+    txt.appendChild(sec);
+  });
+  if (others) txt.appendChild(el("p", "", others + (others === 1 ? " other drawn region was" : " other drawn regions were") + " looked at (dotted on the picture): no bars, lines or pie in " + (others === 1 ? "it." : "them.")));
+  txt.appendChild(el("p", "", "Beta: values are read from the drawing in the PDF, checked against the numbers printed beside the marks. Not yet for production use."));
 }
 async function draw() {
   const d = docs.find(x => x.id === sel.d), empty = $("empty");
@@ -241,7 +438,8 @@ async function draw() {
   }
   const lastPage = d.first_page + d.pages - 1;
   sel.p = Math.min(Math.max(sel.p, d.first_page), lastPage);
-  const key = d.id + ":" + sel.p;
+  const layout = view.layout && FACTS.layout;
+  const key = d.id + ":" + sel.p + (layout ? ":layout:" + (d.layout || "") : "");
   if (key === shown) return;
   shown = key;
   empty.hidden = true; $("doc").hidden = false;
@@ -256,19 +454,32 @@ async function draw() {
     strip.replaceChildren(...Array.from({ length: d.pages }, (_, i) => { const b = document.createElement("button"); b.type = "button"; b.textContent = d.first_page + i; b.addEventListener("click", () => go(d.id, d.first_page + i)); return b; }));
   }
   [...strip.children].forEach((b, i) => { const cur = d.first_page + i === sel.p; b.setAttribute("aria-current", String(cur)); if (cur) b.scrollIntoView({ block: "nearest", inline: "center" }); });
-  $("svg").replaceChildren(); $("txt").textContent = "";
+  cur = null; render(); $("vnote").textContent = FACTS.layout_note || "";
   try {
     const base = "/v1/documents/" + d.id + "/pages/" + sel.p;
     const [picture, record] = await Promise.all([fetch(base + ".jpg"), fetch(base)]);
     if (key !== shown) return;  // the user moved on while this page loaded
     if (!picture.ok || !record.ok) throw new Error();
-    const page = await record.json(), blob = await picture.blob();
+    let raw = await record.text(), page = JSON.parse(raw);
+    const blob = await picture.blob();
+    if (layout && !page.blocks) {  // the layout reading is a second reading of the document, made when first asked for
+      if (d.layout === "done") {
+        const again = await fetch(base + "?layout=true");
+        if (again.ok) { raw = await again.text(); page = JSON.parse(raw); }
+      } else if (d.layout === "reading" || !asked.has(d.id)) {
+        $("vnote").textContent = "Reading the document again with layout (the full reader; on a CPU about 11 s a page) ...";
+        if (!asked.has(d.id)) { asked.add(d.id); fetch("/v1/documents/" + d.id + "/layout", { method: "POST" }).then(refresh); }
+      } else $("vnote").textContent = "The layout reading of this document failed.";
+    }
     if (key !== shown) return;
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     blobUrl = URL.createObjectURL(blob);
     $("img").src = blobUrl; $("img").alt = "Page " + sel.p + " of " + (d.name || "the document");
     $("svg").setAttribute("viewBox", "0 0 " + picture.headers.get("X-Page-Width") + " " + picture.headers.get("X-Page-Height"));
-    drawText(page);
+    cur = { page, raw }; render();
+    // the reader says where a page's text came from; the full reader's records do not, and then this says nothing rather than guess
+    const path = { text_layer: "text from the PDF", "text_layer+pixels": "text from the PDF, parts read from the picture", ocr: "read from the picture" }[page.path] || "";
+    $("path").textContent = path; $("path").hidden = !path;
   } catch (e) { $("txt").textContent = "This page could not be loaded. Is fugu-ocr still running?"; }
 }
 function turn(by) { const d = docs.find(x => x.id === sel.d); if (d && d.status === "done") go(d.id, Math.min(Math.max(sel.p + by, d.first_page), d.first_page + d.pages - 1)); }
@@ -280,13 +491,29 @@ addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") turn(-1); else if (e.key === "ArrowRight") turn(1);
 });
 addEventListener("hashchange", () => { fromHash(); drawList(); draw(); });
-$("wide").addEventListener("click", e => { const on = $("page").classList.toggle("wide"); e.target.setAttribute("aria-pressed", String(on)); e.target.textContent = on ? "Side by side" : "Larger picture"; });
+$("wide").addEventListener("click", e => { const on = $("page").classList.toggle("wide"); e.target.setAttribute("aria-pressed", String(on)); e.target.textContent = on ? "Side by side" : "Larger picture"; render(); });
 $("copy").addEventListener("click", async e => {
   const b = e.target;
   try { await navigator.clipboard.writeText(await (await fetch("/v1/documents/" + sel.d + "/text")).text()); b.textContent = "Copied"; }
   catch (err) { b.textContent = "Could not copy"; }
   setTimeout(() => { b.textContent = "Copy text"; }, 1500);
 });
-fromHash(); refresh();
+function layoutSwitch() {
+  const b = $("layout"); b.disabled = !FACTS.layout; b.setAttribute("aria-pressed", String(view.layout && !!FACTS.layout));
+  b.title = FACTS.layout ? "Blocks (heading, text, table, ...) in reading order, from the full reader's layout model" : FACTS.layout_note;
+  if (!FACTS.layout) $("vnote").textContent = FACTS.layout_note;
+}
+for (const [group, name] of [["boxes", "boxes"], ["panels", "panel"]])
+  $(group).addEventListener("click", e => { const v = e.target.dataset && e.target.dataset.v; if (v) { view[name] = v; render(); } });
+$("layout").addEventListener("click", () => { view.layout = !view.layout; layoutSwitch(); shown = ""; draw(); });
+$("copy-json").addEventListener("click", async e => {
+  const b = e.target;
+  try { await navigator.clipboard.writeText(cur.raw); b.textContent = "Copied"; }
+  catch (err) { b.textContent = "Could not copy"; }
+  setTimeout(() => { b.textContent = "Copy JSON"; }, 1500);
+});
+let resized = null;
+addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(render, 150); });  // the tags on the picture are sized in screen pixels
+layoutSwitch(); fromHash(); refresh();
 </script>
 </body></html>

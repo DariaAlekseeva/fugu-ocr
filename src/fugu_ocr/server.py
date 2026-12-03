@@ -3,6 +3,9 @@
 The reader's own serve mode is a daemon over a local folder (a spool): PDFs put into <spool>/in/ come out as
 <spool>/out/<name>.jsonl or <spool>/failed/<name>.err. This module starts that daemon on a private spool and puts HTTP
 endpoints in front of it (openapi.yaml), and for `fugu-ocr app` a page to add documents and look at the results (app.html).
+Two things are added here, outside the reader, on request: a document's charts (charts=true at upload: they are spliced
+into its result file before it is shown as done) and a second reading with --layout (POST .../layout, full reader only:
+a one-off reader process whose records are kept apart, since --layout changes the lines the blocks point to).
 Standard library only: one process, a thread per request, nothing to install.
 """
 import argparse, hmac, io, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, uuid
@@ -11,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__, cli, weights
+from . import __version__, charts, cli, weights
 
 ID = re.compile(r"[0-9a-f]{32}")
 PENDING = re.compile(rb'"status": "(queued|reading)"')
@@ -43,12 +46,15 @@ class Service:
     def __init__(self, reader_args=(), spool=None, keep_hours=24.0):
         self.own_spool = spool is None
         self.spool = Path(spool or tempfile.mkdtemp(prefix="fugu-ocr-spool-")).resolve()
-        for d in ("in", "work", "out", "done", "failed", "pages"):
+        for d in ("in", "work", "out", "done", "failed", "pages", "layout"):
             (self.spool / d).mkdir(parents=True, exist_ok=True)
         self.keep = keep_hours * 3600
         self.docs = {}      # id -> what this process knows about a document it took: name, size, times
         self.rendered = 0   # page pictures rendered so far (not those served from the cache)
         self.reader_args = list(reader_args)
+        self.charting = set()  # documents read, whose charts are being added: still "reading" to clients
+        self.procs = set()     # reader processes run for --layout readings
+        self.layout_lock = threading.Lock()  # one at a time: each is a full reader with its models
         command, cwd = cli.reader_command(["--serve", str(self.spool), *reader_args])
         # its own session: a Ctrl-C in the terminal reaches only this process, which then stops the daemon once, cleanly
         self.daemon = subprocess.Popen(command, cwd=cwd, start_new_session=True)
@@ -56,7 +62,7 @@ class Service:
     def alive(self):
         return self.daemon.poll() is None
 
-    def submit(self, data, name=""):
+    def submit(self, data, name="", with_charts=False):
         doc = uuid.uuid4().hex
         try:
             data = picture_to_pdf(data)
@@ -65,15 +71,35 @@ class Service:
         self.docs[doc] = {"name": name[:200], "bytes": len(data), "submitted": time.time()}
         tmp = self.spool / "in" / f".{doc}.tmp"  # the daemon skips names that start with a dot
         tmp.write_bytes(data)
+        if with_charts:
+            self.charting.add(doc)  # before the PDF is in place: the daemon may be quicker than the next line
+            threading.Thread(target=self._add_charts, args=(doc,), daemon=True).start()
         os.replace(tmp, self.spool / "in" / f"{doc}.pdf")
         self._sweep()
         return doc
+
+    def _add_charts(self, doc):
+        """Once the reader is done with a document, add each page's charts to its result file."""
+        out = self.spool / "out" / f"{doc}.jsonl"
+        try:
+            while not out.exists():
+                if (self.spool / "failed" / f"{doc}.err").exists() or doc not in self.docs or not self.alive():
+                    return
+                time.sleep(0.1)
+            lines = charts.add(out.read_bytes().splitlines(), self.pdf(doc))
+            tmp = out.with_name(f".{doc}.charts.tmp")
+            tmp.write_bytes(b"".join(line + b"\n" for line in lines))
+            os.replace(tmp, out)
+        except Exception as exc:  # charts never fail a document: it is shown without them
+            print(f"fugu-ocr: charts of {doc}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        finally:
+            self.charting.discard(doc)
 
     def status(self, doc):
         """queued, reading, done or failed, from where the document's files are; None if there is no such document."""
         for _ in range(2):  # files move between these checks, so look twice before saying "unknown"
             if (self.spool / "out" / f"{doc}.jsonl").exists():
-                return "done"
+                return "reading" if doc in self.charting else "done"
             if (self.spool / "failed" / f"{doc}.err").exists():
                 return "failed"
             if any((self.spool / "work").glob(f"*/{doc}.pdf")):
@@ -123,6 +149,10 @@ class Service:
             elif status == "reading":  # the daemon writes the result into a hidden file as it goes; its lines are pages read
                 row["pages_total"] = self._page_count(doc)
                 row["pages_read"] = sum(f.read_bytes().count(b"\n") for f in (self.spool / "out").glob(f".{doc}.*.jsonl.tmp"))
+                if doc in self.charting and (self.spool / "out" / f"{doc}.jsonl").exists():
+                    row.update(pages_read=row["pages_total"], charts="reading")
+            if self.layout_state(doc):
+                row["layout"] = self.layout_state(doc)
         except (OSError, ValueError):
             pass
         return row
@@ -159,6 +189,65 @@ class Service:
         with open(self.spool / "out" / f"{doc}.jsonl", "rb") as f:
             f.seek(index["offsets"][i][0])
             return f.read(index["offsets"][i][1]).strip()
+
+    def layout_state(self, doc):
+        """None (never asked), "reading", "done" or "failed": the document's second reading, with --layout."""
+        if (self.spool / "layout" / f"{doc}.jsonl").exists():
+            return "done"
+        return self.docs.get(doc, {}).get("layout")
+
+    def layout(self, doc):
+        """Start reading a finished document again with --layout, unless that is done or under way. Its state, or None if
+        there is no such finished document."""
+        state = self.layout_state(doc)
+        if state in ("reading", "done"):
+            return state
+        path = self.pdf(doc)
+        if not ID.fullmatch(doc) or path is None or self.status(doc) != "done":
+            return None
+        self.docs.setdefault(doc, {})["layout"] = "reading"
+        threading.Thread(target=self._layout, args=(doc, path), daemon=True).start()
+        return "reading"
+
+    def _layout(self, doc, path):
+        out = self.spool / "layout" / f"{doc}.jsonl"
+        tmp = out.with_name(f".{doc}.jsonl.tmp")
+        info = self.docs.setdefault(doc, {})
+        try:
+            command, cwd = cli.reader_command([str(path), *self.reader_args, "--layout", "--json", str(tmp)])
+            with self.layout_lock:
+                proc = subprocess.Popen(command, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                self.procs.add(proc)
+                try:
+                    proc.wait()
+                finally:
+                    self.procs.discard(proc)
+            if proc.returncode or not tmp.exists():
+                info["layout"] = "failed"
+                return
+            # the charts, if the document has them, belong to the PDF and not to a reading: the same here
+            found = {}
+            for line in (self.spool / "out" / f"{doc}.jsonl").read_bytes().splitlines():
+                record = json.loads(line)
+                if "charts" in record:
+                    found[record["page"]] = record["charts"]
+            lines = tmp.read_bytes().splitlines()
+            if found:
+                lines = [charts.splice(line, found.get(json.loads(line)["page"], [])) for line in lines]
+            tmp.write_bytes(b"".join(line + b"\n" for line in lines))
+            os.replace(tmp, out)
+        except Exception:
+            info["layout"] = "failed"
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def layout_record(self, doc, page):
+        """The record (bytes) of one page of the document's --layout reading; None if there is none."""
+        path = self.spool / "layout" / f"{doc}.jsonl"
+        if not ID.fullmatch(doc) or not path.exists():
+            return None
+        head = b'{"page": %d,' % page
+        return next((line for line in path.read_bytes().splitlines() if line.startswith(head)), None)
 
     def pdf(self, doc):
         """The stored PDF of a document, wherever the daemon has it now; None if it is gone."""
@@ -247,7 +336,7 @@ class Service:
     def forget(self, doc):
         self.docs.pop(doc, None)
         files = [self.spool / "out" / f"{doc}.jsonl", self.spool / "failed" / f"{doc}.err", self.spool / "failed" / f"{doc}.pdf",
-                 self.spool / "done" / f"{doc}.pdf", *(self.spool / "pages").glob(f"{doc}-*.jpg")]
+                 self.spool / "done" / f"{doc}.pdf", *(self.spool / "pages").glob(f"{doc}-*.jpg"), self.spool / "layout" / f"{doc}.jsonl"]
         for f in files:
             f.unlink(missing_ok=True)
 
@@ -266,9 +355,14 @@ class Service:
         else:
             name = f"Full reader on {device}"
             other = "For clean PDFs on a CPU, restart with: fugu-ocr app --quick"
-        return {"reader": name, "other": other}
+        layout = cli.opt(args, "--reader", "line") != "strip"
+        why = "" if layout else ("Layout needs the full reader: restart with fugu-ocr app --reader full" if cli.have_torch() else "Layout needs fugu-ocr[full]")
+        return {"reader": name, "other": other, "layout": layout, "layout_note": why}
 
     def stop(self, timeout=90):
+        charts.stop_all()
+        for proc in list(self.procs):
+            proc.terminate()
         if self.alive():
             self.daemon.send_signal(signal.SIGTERM)  # the daemon finishes the documents it holds (at most 60 s)
             try:
@@ -348,7 +442,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         service = self.server.service
         if path == "/healthz":  # no token: it tells a load balancer only whether the reader process is running
             body = {"status": "ok" if service.alive() else "reader stopped", "pages_rendered": service.rendered}
@@ -385,7 +480,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if m[3]:
-            body = service.record(doc, int(m[3]))
+            layout = parse_qs(url.query).get("layout", [""])[0].lower() in ("1", "true", "yes")
+            body = service.layout_record(doc, int(m[3])) if layout else service.record(doc, int(m[3]))
             return self.reply(404, {"error": "no such page"}) if body is None else self.reply(200, body)
         short = f"fugu-ocr-{doc[:8]}"  # never the client's file name in a header
         if what == "jsonl" and service.status(doc) == "done":
@@ -399,10 +495,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlsplit(self.path)
-        if url.path not in ("/v1/documents", "/v1/read"):
+        again = re.fullmatch(r"/v1/documents/([0-9a-f]{32})/layout", url.path)
+        if url.path not in ("/v1/documents", "/v1/read") and not again:
             return self.reply(404, {"error": "not found"})
         if not self.allowed():
             return
+        if again:
+            length = self.headers.get("Content-Length", "0")
+            self.rfile.read(int(length) if length.isdigit() else 0)  # nothing is expected; read whatever was sent
+            if not self.server.service.reader()["layout"]:
+                return self.reply(400, {"error": "layout needs the full reader, an extra: fugu-ocr[full]"})
+            state = self.server.service.layout(again[1])
+            return self.reply(404, {"error": "no finished document of that id"}) if state is None else self.reply(202, {"id": again[1], "layout": state})
         length = self.headers.get("Content-Length", "")
         if not length.isdigit():
             return self.reply(411, {"error": "Content-Length is required"})
@@ -420,7 +524,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "send the PDF as the request body, or as a file in multipart/form-data"})
         if not self.server.service.alive():
             return self.reply(503, {"error": "the reader has stopped"})
-        doc = self.server.service.submit(data, os.path.basename(name.replace("\\", "/")))
+        with_charts = query.get("charts", [""])[0].lower() in ("1", "true", "yes")
+        doc = self.server.service.submit(data, os.path.basename(name.replace("\\", "/")), with_charts)
         if url.path == "/v1/documents":
             return self.reply(202, {"id": doc, "status": "queued"})
         try:
@@ -491,6 +596,9 @@ def main(argv, app=False):
         sys.exit("fugu-ocr app: this page is for this machine only (127.0.0.1). For other machines use fugu-ocr serve with a token.")
     if o.host not in LOOPBACK and not token:
         sys.exit(f"fugu-ocr serve: refusing to listen on {o.host} without a token: set {o.token_env}, or use --host 127.0.0.1")
+    if "--charts" in reader_args:
+        reader_args = [a for a in reader_args if a != "--charts"]
+        print(f"{prog}: --charts is not an option here: charts are asked for per document (POST ...?charts=true; the app always asks)", file=sys.stderr)
     reader_args = cli.choose(reader_args, o.quick)
     cli.warn_unknown(reader_args)
 
@@ -515,7 +623,7 @@ def main(argv, app=False):
     threading.Thread(target=sweep, daemon=True).start()
     if app:
         if o.sample:
-            doc = service.submit((HERE / "sample" / "statement.pdf").read_bytes(), "sample statement.pdf")
+            doc = service.submit((HERE / "sample" / "statement.pdf").read_bytes(), "sample statement.pdf", with_charts=True)
             url += f"/#d={doc}"
 
             def show():  # the sample's text in the terminal too: not everyone who runs this has a browser at hand
