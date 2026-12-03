@@ -1,0 +1,217 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "fugu-ocr[full]>=0.1.2",
+#     "datasets>=3.1.0",
+#     "huggingface-hub>=0.34",
+#     "pyarrow",
+#     "pillow",
+# ]
+#
+# [tool.hf-jobs]
+# flavor = "a10g-small"
+# timeout = "4h"
+# secrets = ["HF_TOKEN"]
+# ///
+"""
+OCR page images or PDFs with Fugu OCR (https://github.com/fugu-ai/fugu-ocr) on Hugging Face Jobs.
+
+This file is the GPU recipe: the full reader (about 9-11 pages a second on an A10G). fugu-ocr-cpu.py is the
+same script for CPU machines: the small reader, no PyTorch, about 0.5 s a page per core.
+
+  hf jobs uv run https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py <input> <output-dataset>
+
+<input> is one of
+  - a Hub dataset of page images (column --image-column, default "image"), as the other OCR recipes take;
+  - a Hub dataset repo holding PDF files (--pdfs): each PDF is read whole, one output row per page;
+  - a local folder of images or PDFs (when running with `uv run` on your own machine).
+<output-dataset> is a Hub dataset repo (created if missing), or a local folder.
+
+Output: `data/shard-<i>-of-<N>/part-<k>.parquet`, rows
+  {id, page, markdown, fugu_ocr, error}
+  id        the input row's index ("<split>:<row>") or the PDF's path in the repo
+  page      1 for an image; the page number for a PDF
+  markdown  the page's text (plain text; a table row's label and figures on one line), name set by --output-column
+  fugu_ocr  the page's full record as JSON: lines with boxes in PDF points from the top-left corner, confidences,
+            table rows, and with --charts the values of charts drawn in the PDF (beta)
+  error     empty, or why the page or document could not be read
+`datasets.load_dataset(<output>, data_dir="data")` reads every part. Re-running the same command skips parts that
+are already there, so a job that stopped can simply be started again.
+
+Many jobs at once: --shard i/N gives job i (0-based) every N-th piece of the input, so N jobs started side by side
+read the whole input once between them, e.g. in bash:
+  for i in $(seq 0 19); do hf jobs uv run --detach <script> <input> <output> --shard $i/20; done
+Smoke test first with --max-samples 20.
+"""
+import argparse, io, json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+
+READER = "full"          # fugu-ocr-cpu.py: "small"
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def shard_arg(s):
+    i, n = (int(x) for x in s.split("/"))
+    if not 0 <= i < n: raise argparse.ArgumentTypeError("--shard i/N needs 0 <= i < N")
+    return i, n
+
+
+def pieces(args):
+    """(id, kind, payload) for this job's share of the input, in order; kind is "image" (bytes) or "pdf" (path)."""
+    i, n = args.shard
+    src = args.input
+    if os.path.isdir(src):                                   # a local folder
+        files = sorted(p for p in Path(src).rglob("*") if p.suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg"))
+        for k, p in enumerate(files):
+            if k % n == i: yield str(p.relative_to(src)), "pdf" if p.suffix.lower() == ".pdf" else "image", p
+        return
+    if args.pdfs:                                            # a Hub repo of PDF files
+        from huggingface_hub import HfApi, hf_hub_download
+        files = sorted(f for f in HfApi().list_repo_files(src, repo_type="dataset") if f.lower().endswith(".pdf"))
+        for k, f in enumerate(files):
+            if k % n == i: yield f, "pdf", (lambda f=f: Path(hf_hub_download(src, f, repo_type="dataset")))
+        return
+    from datasets import load_dataset, Image as HFImage      # a Hub dataset of images, streamed
+    ds = load_dataset(src, args.config, split=args.split, streaming=True)
+    try: ds = ds.cast_column(args.image_column, HFImage(decode=False))   # raw bytes: no decode and re-encode
+    except Exception: pass
+    by_file = ds.n_shards >= n                               # each job streams only its own files of the dataset
+    if by_file: ds = ds.shard(num_shards=n, index=i)
+    elif n > 1: log(f"the dataset has {ds.n_shards} file(s), fewer than {n} jobs: every job streams all of it and keeps one row in {n}")
+    for k, row in enumerate(ds):
+        if by_file or k % n == i:
+            yield f"{args.split}:{i}/{n}:{k}" if by_file else f"{args.split}:{k}", "image", image_bytes(row[args.image_column])
+
+
+def image_bytes(im):
+    """A dataset image cell -> encoded bytes: {"bytes", "path"} when not decoded, a PIL image when it was."""
+    if isinstance(im, dict): return im.get("bytes") or Path(im["path"]).read_bytes()
+    if isinstance(im, (bytes, bytearray)): return bytes(im)
+    out = io.BytesIO(); im.save(out, "PNG"); return out.getvalue()
+
+
+def to_pdf(data):
+    """Page picture bytes -> a one-page PDF (the reader takes PDFs); any image format Pillow opens."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(data))
+    dpi = im.info.get("dpi", (0, 0))[0]
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        rgba = im.convert("RGBA"); im = Image.new("RGB", rgba.size, "white"); im.paste(rgba, mask=rgba.getchannel("A"))
+    out = io.BytesIO()
+    im.convert("L" if im.mode in ("1", "L") else "RGB").save(out, "PDF", resolution=float(dpi) if 50 <= dpi <= 1200 else 200.0)
+    return out.getvalue()
+
+
+def read_chunk(chunk, args, work):
+    """Read one chunk with the fugu-ocr command (models load once per process); -> output rows."""
+    work.mkdir(parents=True, exist_ok=True); names = {}
+    for j, (pid, kind, payload) in enumerate(chunk):
+        try:
+            if kind == "image":
+                data = payload.read_bytes() if isinstance(payload, Path) else payload
+                (work / f"{j:06d}.pdf").write_bytes(to_pdf(data))
+            else:
+                src = payload() if callable(payload) else payload
+                os.symlink(Path(src).resolve(), work / f"{j:06d}.pdf")
+            names[j] = pid
+        except Exception as e:
+            names[j] = (pid, f"could not prepare the page: {e!r}"[:300])
+    files = [work / f"{j:06d}.pdf" for j, v in names.items() if isinstance(v, str)]
+    procs = max(1, min(args.procs, len(files))) if files else 0
+    exe = str(Path(sys.executable).with_name("fugu-ocr"))
+    flags = ["--reader", READER] + (["--threads", str(args.threads)] if args.threads else [])
+    running = []
+    for p in range(procs):                                   # several reader processes on a CPU; one on a GPU (it has its own workers)
+        lst = work / f"list{p}.txt"; lst.write_text("".join(f"{f}\n" for f in files[p::procs]))
+        running.append(subprocess.Popen([exe, "--file-list", str(lst), "--output-dir", str(work / "out")] + flags,
+                                        stdout=subprocess.DEVNULL, stderr=open(work / f"err{p}.txt", "w")))
+    for r in running: r.wait()
+    rows = []
+    for j, v in names.items():
+        if not isinstance(v, str):
+            rows.append({"id": v[0], "page": 0, "markdown": "", "fugu_ocr": "", "error": v[1]}); continue
+        out = work / "out" / f"{j:06d}.jsonl"
+        if not out.exists():
+            err = " ".join((work / f"err{p}.txt").read_text()[-300:] for p in range(procs)).strip()
+            rows.append({"id": v, "page": 0, "markdown": "", "fugu_ocr": "", "error": f"not read: {err[-300:]}"}); continue
+        lines = out.read_text(encoding="utf-8").splitlines()
+        if args.charts and chunk[j][1] == "pdf":            # the batch command does not add charts; the package's chart reader does, as fugu-ocr --charts
+            try:
+                from fugu_ocr import charts
+                lines = [b.decode("utf-8") for b in charts.add([s.encode("utf-8") for s in lines], str(work / f"{j:06d}.pdf"))]
+            except Exception as e:
+                log(f"{v}: charts not added: {e!r}"[:300])
+        for line in lines:
+            rec = json.loads(line)
+            rows.append({"id": v, "page": rec.get("page", 1), "markdown": rec.get("text", ""), "fugu_ocr": line, "error": ""})
+    return rows
+
+
+class Sink:
+    """Parquet parts in a Hub dataset repo or a local folder; knows which parts exist, so a re-run skips them."""
+    def __init__(self, target, private, prefix):
+        self.local = os.path.exists(target) or not re.fullmatch(r"[\w.-]+/[\w.-]+", target)     # "user/name" -> the Hub
+        self.target, self.prefix = target, prefix
+        if self.local:
+            Path(target, prefix).mkdir(parents=True, exist_ok=True); self.done = {p.name for p in Path(target, prefix).glob("*.parquet")}
+        else:
+            from huggingface_hub import HfApi
+            self.api = HfApi(); self.api.create_repo(target, repo_type="dataset", private=private, exist_ok=True)
+            self.done = {Path(f).name for f in self.api.list_repo_files(target, repo_type="dataset") if f.startswith(prefix + "/")}
+
+    def put(self, name, rows, column):
+        import pyarrow as pa, pyarrow.parquet as pq
+        cols = ["id", "page", "markdown", "fugu_ocr", "error"]
+        t = pa.table({(column if c == "markdown" else c): [r[c] for r in rows] for c in cols})
+        if self.local: pq.write_table(t, Path(self.target, self.prefix, name)); return
+        buf = io.BytesIO(); pq.write_table(t, buf)
+        self.api.upload_file(path_or_fileobj=buf.getvalue(), path_in_repo=f"{self.prefix}/{name}", repo_id=self.target,
+                             repo_type="dataset", commit_message=f"fugu-ocr: {self.prefix}/{name}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip(), formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input", help="Hub dataset of page images, Hub repo of PDFs (with --pdfs), or a local folder")
+    ap.add_argument("output_dataset", help="Hub dataset repo for the results (created if missing), or a local folder")
+    ap.add_argument("--image-column", default="image", help="column holding the page image (default: image)")
+    ap.add_argument("--config", default=None, help="dataset config name")
+    ap.add_argument("--split", default="train", help="dataset split (default: train)")
+    ap.add_argument("--pdfs", action="store_true", help="the input repo holds PDF files: read each PDF whole")
+    ap.add_argument("--output-column", default="markdown", help="name of the text column (default: markdown)")
+    ap.add_argument("--max-samples", type=int, default=None, help="stop after this many images or PDFs (a smoke test)")
+    ap.add_argument("--shard", type=shard_arg, default=(0, 1), metavar="i/N", help="this job's share when N jobs run side by side (default 0/1)")
+    ap.add_argument("--chunk-size", type=int, default=1000, help="images or PDFs per output part (default 1000)")
+    ap.add_argument("--charts", action="store_true", help="also read charts drawn in the PDFs (beta; PDF input only)")
+    ap.add_argument("--procs", type=int, default=None, help="reader processes (default: 1 on a GPU, one per 2 cores on a CPU)")
+    ap.add_argument("--threads", type=int, default=None, help="threads per reader process (default: 2 on a CPU)")
+    ap.add_argument("--private", action="store_true", help="create the output dataset as private")
+    args = ap.parse_args(argv)
+    cores = os.cpu_count() or 1
+    if args.procs is None: args.procs = 1 if READER == "full" else max(1, cores // 2)
+    if args.threads is None and READER == "small": args.threads = 2
+    i, n = args.shard; sink = Sink(args.output_dataset, args.private, f"data/shard-{i:05d}-of-{n:05d}")
+    log(f"fugu-ocr {READER} reader; shard {i}/{n}; {args.procs} reader process(es) on {cores} cores; {len(sink.done)} parts already done")
+    t0 = time.time(); pages = docs = errors = 0; k = 0; chunk = []
+    src = pieces(args)
+    with tempfile.TemporaryDirectory() as tmp:
+        def flush(chunk, k):
+            nonlocal pages, docs, errors
+            name = f"part-{k:05d}.parquet"
+            if name in sink.done: log(f"{name}: already there, skipped"); return
+            rows = read_chunk(chunk, args, Path(tmp, f"c{k}"))
+            sink.put(name, rows, args.output_column)
+            pages += sum(1 for r in rows if not r["error"]); errors += sum(1 for r in rows if r["error"]); docs += len(chunk)
+            el = time.time() - t0; log(f"{name}: {len(chunk)} inputs, {len(rows)} rows; total {pages} pages in {el:.0f} s ({pages / max(el, 1e-9):.2f} pages/s), {errors} errors")
+        for m, piece in enumerate(src):
+            if args.max_samples is not None and m >= args.max_samples: break
+            chunk.append(piece)
+            if len(chunk) == args.chunk_size: flush(chunk, k); k += 1; chunk = []
+        if chunk: flush(chunk, k)
+    log(f"done: {docs} inputs, {pages} pages, {errors} errors, {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

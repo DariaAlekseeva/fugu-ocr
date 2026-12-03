@@ -144,6 +144,7 @@ reports not used in development (91 documents, 31,986 numbers) with each, giving
 | Local HTTP service | `fugu-ocr serve` | Many documents; models stay loaded |
 | Docker | `docker build -t fugu-ocr .` | The same service in a container |
 | Modal | `modal deploy deploy/modal_app.py` | A GPU endpoint in your own Modal account |
+| Hugging Face Jobs | [`deploy/hf_jobs`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_jobs) | A large batch of images or PDFs on GPUs or CPUs started for the job, paid per second |
 | Hugging Face | [`deploy/hf_endpoint`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_endpoint), [`deploy/hf_space`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_space) | An Inference Endpoint or a demo Space in your account |
 | Coding agents | [`skills/fugu-ocr`](https://github.com/fugu-ai/fugu-ocr/blob/main/skills/fugu-ocr/SKILL.md) | Letting an agent read PDFs with it |
 
