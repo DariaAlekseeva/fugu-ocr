@@ -237,6 +237,9 @@ def main(argv=None):
     if args.threads is None and READER == "small": args.threads = 2
     if args.chunk_size is None: args.chunk_size = 1000 if READER == "full" else 200
     ram, gpu = ram_gb(), gpu_gb()
+    if READER == "full" and not gpu and sys.platform != "darwin":         # on a Mac the full reader uses the Apple GPU
+        sys.exit("fugu-ocr.py needs an NVIDIA GPU (for example --flavor l4x1): the full reader takes about 11 s a page on a "
+                 "CPU. For CPUs use fugu-ocr-cpu.py, the small reader.")
     if args.workers is None and READER == "full" and gpu:    # each worker holds its own models: about 4 GiB of RAM and 5 GiB of GPU memory;
         args.workers = max(1, min(8, cores - 1, int(ram // 4.5), int(gpu // 5)))     # one core stays free to prepare pages
     i, n = args.shard; sink = Sink(args.output_dataset, args.private, f"data/shard-{i:05d}-of-{n:05d}")
