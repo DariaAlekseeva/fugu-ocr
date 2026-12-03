@@ -214,4 +214,13 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    # Leave as soon as the work is written: a dataset stream given up early (--max-samples) keeps a download thread
+    # alive that would hold the process, and a paid job, open until its timeout.
+    try:
+        main(); code = 0
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        if not isinstance(e.code, (int, type(None))): print(e.code, file=sys.stderr)
+    except BaseException:
+        import traceback; traceback.print_exc(); code = 1
+    sys.stdout.flush(); sys.stderr.flush(); os._exit(code)
