@@ -7,7 +7,9 @@ from . import __version__, weights
 USAGE = """\
 fugu-ocr <file.pdf> [options]         read a PDF: the full reader if it is installed and there is a GPU, else the quick path
 fugu-ocr quick <file.pdf> [options]   CPU path for clean, born-digital PDFs: the small reader{quick}
-fugu-ocr demo                         read a bundled sample statement and open the result in the browser
+fugu-ocr app                          a page in your browser: drop PDFs on it, look at what was read (this machine only)
+fugu-ocr demo                         the same page with a bundled sample statement already read
+                                      (demo --no-open, or with no browser here: print the sample's text, write a static HTML view, exit)
 fugu-ocr serve [--host H] [--port P]  HTTP service on this machine (fugu-ocr serve --help)
 fugu-ocr weights [--reader small|full|all]   download the weights now and check their sha256 (default: what this install can run)
 
@@ -299,16 +301,22 @@ def read_command(args, quick=False):
 
 
 def demo(args):
-    """Read the bundled sample statement, print its text, and show the HTML view."""
+    """The app with the bundled sample statement already read. With --no-open or --html F, or where no browser can be
+    opened (over SSH, in a container): read the sample here, print its text, write the static HTML view (to F, or a
+    temporary file) and exit."""
+    from . import server
+    if "--no-open" not in args and "--html" not in args and server.can_open_browser():
+        return server.main(["--sample", *args], app=True)
     sample = Path(__file__).resolve().parent / "sample" / "statement.pdf"
-    fd, html = tempfile.mkstemp(prefix="fugu-ocr-demo-", suffix=".html"); os.close(fd)
-    no_open = "--no-open" in args
-    status = read_command([str(sample), "--html", html] + [a for a in args if a != "--no-open"])
+    args = [a for a in args if a != "--no-open"]
+    html = opt(args, "--html")
+    if html:
+        i = args.index("--html"); args = args[:i] + args[i + 2:]
+    else:
+        fd, html = tempfile.mkstemp(prefix="fugu-ocr-demo-", suffix=".html"); os.close(fd)
+    status = read_command([str(sample), "--html", html] + args)
     if status == 0:
         print(f"\nThe page with the boxes of every line read: {html}")
-        if not no_open:
-            import webbrowser
-            webbrowser.open(Path(html).as_uri())
     return status
 
 
@@ -326,6 +334,9 @@ def main(argv=None):
     if args[0] == "serve":
         from . import server
         return server.main(args[1:])
+    if args[0] == "app":
+        from . import server
+        return server.main(args[1:], app=True)
     if args[0] == "demo":
         return demo(args[1:])
     quick = args[0] == "quick" or "--quick" in args

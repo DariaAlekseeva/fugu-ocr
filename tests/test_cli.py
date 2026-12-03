@@ -50,7 +50,7 @@ def test_html_view_carries_the_boxes_of_the_json(no_gpu):
 
 def test_html_view_loads_nothing_from_another_site(no_gpu):
     _, tmp = no_gpu
-    assert re.findall(r"""(?:src|href)=["'](?!data:)[^"']+""", (tmp / "out.html").read_text()) == []
+    assert re.findall(r"""(?:src|href)=["'](?!data:|#)[^"']+""", (tmp / "out.html").read_text()) == []
 
 
 @pytest.fixture(scope="module")

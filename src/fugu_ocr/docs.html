@@ -29,9 +29,16 @@ curl -s <span class="o"></span>/v1/documents/&lt;id&gt;                         
 <tr><td><code>POST /v1/read</code></td><td>the PDF as the body (or a form file): read it and wait</td></tr>
 <tr><td><code>POST /v1/documents</code></td><td>the same body: queue it and return at once</td></tr>
 <tr><td><code>GET /v1/documents/{id}</code></td><td>the document's status and, when done, its pages</td></tr>
+<tr><td><code>GET /v1/documents</code></td><td>the documents held, without their pages, and which reader runs</td></tr>
+<tr><td><code>GET /v1/documents/{id}/summary</code></td><td>the document's status in a few fields, with progress while it is read</td></tr>
+<tr><td><code>GET /v1/documents/{id}/pages/{n}</code></td><td>the record of page n of a finished document</td></tr>
+<tr><td><code>GET /v1/documents/{id}/pages/{n}.jpg</code></td><td>a picture of page n (made when first asked for; its size in points in <code>X-Page-Width</code>, <code>X-Page-Height</code>)</td></tr>
+<tr><td><code>GET /v1/documents/{id}/text</code>, <code>/jsonl</code>, <code>/html</code></td><td>a finished document's text, page records, or HTML view, as a file</td></tr>
 <tr><td><code>GET /healthz</code></td><td>whether the reader is running</td></tr>
 <tr><td><code>GET /openapi.yaml</code></td><td>the description of this API</td></tr>
 </table>
+<p><code>fugu-ocr app</code> runs this service with a page at <code>/</code> to add documents and look at what was read.
+It answers on 127.0.0.1 only and has no token; it refuses POSTs sent from other websites.</p>
 
 <h2>A page</h2>
 <pre>{"page": 1,

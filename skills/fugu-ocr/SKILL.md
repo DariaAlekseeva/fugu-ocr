@@ -21,6 +21,8 @@ That base package is small and has the quick path only. The full reader needs th
 `uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr ...`. Without it, `--reader full`, `--layout` and
 `--format markdown` stop with one line that says so.
 
+Use the command or the HTTP service (`fugu-ocr serve`), not `fugu-ocr app` or `fugu-ocr demo`: those open a page in a browser, for people.
+
 Start here. With no reader named, it uses the full reader if the extra is installed and the machine has a GPU, and the
 quick path if not, and says which on standard error:
 

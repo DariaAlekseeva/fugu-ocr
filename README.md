@@ -50,8 +50,8 @@ belongs to, and a way to check where on the page it came from.
 You need [uv](https://docs.astral.sh/uv/) and nothing else.
 
 ```bash
-# 1. See it work: reads a sample statement and opens the page with its boxes in your browser
-uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo
+# 1. See it work: opens a page in your browser with a sample already read; drop your own PDFs on it
+uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo        # fugu-ocr app: the same page, without the sample
 
 # 1b. The same statement as a scan (a picture, no text inside): this one is read by OCR
 curl -LO https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/scan.pdf
@@ -107,6 +107,7 @@ can put a figure in the wrong field on tables with empty or merged cells; check 
 | | Command | Good for |
 |---|---|---|
 | Command line | `fugu-ocr statement.pdf` | Trying it, scripts, batch jobs |
+| Local app | `fugu-ocr app` | Trying it on your own documents in the browser |
 | Python | `from fugu_ocr import read` | Calling it from your own code |
 | Local HTTP service | `fugu-ocr serve` | Many documents; models stay loaded |
 | Docker | `docker build -t fugu-ocr .` | The same service in a container |
@@ -154,7 +155,7 @@ Authorization: Bearer <token> on the /v1 calls, when the service was started wit
 
 Each page is the record `fugu-ocr <pdf> --json` writes: `page`, `text`, `lines` (text, confidence, box in PDF points from
 the top-left corner) and, from the full reader, `chars`. The reader and its options are fixed when the service starts
-(`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results are
+(`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results, with their PDFs and page pictures, are
 kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](src/fugu_ocr/openapi.yaml).
 
 On a CUDA GPU the service compiles the reader when it starts (a minute or two), and its output can then differ slightly

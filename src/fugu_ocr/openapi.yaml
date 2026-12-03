@@ -3,8 +3,10 @@ info:
   title: Fugu OCR
   version: 0.1.0
   description: >
-    The HTTP service started by `fugu-ocr serve`. Reader options (which reader, device, text layer) are set when the
-    service starts and apply to every request. If the service was started with a token, the /v1 endpoints need `Authorization: Bearer <token>`.
+    The HTTP service started by `fugu-ocr serve` (and by `fugu-ocr app`, which also serves its page at /). Reader options
+    (which reader, device, text layer) are set when the service starts and apply to every request. If the service was
+    started with a token, the /v1 endpoints need `Authorization: Bearer <token>`. `fugu-ocr app` has no token and answers
+    on 127.0.0.1 only; it refuses requests whose Host is not this machine and POSTs sent from another website (403).
 servers:
   - url: http://127.0.0.1:8000
 security:
@@ -38,8 +40,24 @@ paths:
           description: HTML
           content: {text/html: {schema: {type: string}}}
   /v1/documents:
+    get:
+      summary: The documents this service holds, in the order they came, without their pages; and which reader runs
+      responses:
+        "200":
+          description: The list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reader, other, documents]
+                properties:
+                  reader: {type: string, description: "The reader that runs, in words"}
+                  other: {type: string, description: "How to run the other reader, in words"}
+                  documents: {type: array, items: {$ref: "#/components/schemas/Summary"}}
+        "401": {$ref: "#/components/responses/Error"}
     post:
       summary: Queue a PDF and return at once
+      parameters: [{$ref: "#/components/parameters/Name"}]
       requestBody: {$ref: "#/components/requestBodies/Pdf"}
       responses:
         "202":
@@ -47,18 +65,83 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
         "411": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /v1/documents/{id}:
     get:
       summary: State of a document and, when it is done, its pages
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{32}$"}}
+      parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200":
-          description: The document, whether queued, being read, done or failed. Results are kept for 24 hours by default.
+          description: >
+            The document, whether queued, being read, done or failed. Results are kept for 24 hours by default
+            (--keep-hours); the PDF and its page pictures are deleted with the result.
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/summary:
+    get:
+      summary: State of a document in a few fields, without its pages (with progress while it is read)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: The summary
+          content: {application/json: {schema: {$ref: "#/components/schemas/Summary"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/pages/{page}:
+    get:
+      summary: The record of one page of a finished document
+      parameters: [{$ref: "#/components/parameters/Id"}, {$ref: "#/components/parameters/PageNumber"}]
+      responses:
+        "200":
+          description: The page, as in the pages of GET /v1/documents/{id}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Page"}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/pages/{page}.jpg:
+    get:
+      summary: A picture of one page of a stored document, rendered when first asked for and kept with the document
+      parameters: [{$ref: "#/components/parameters/Id"}, {$ref: "#/components/parameters/PageNumber"}]
+      responses:
+        "200":
+          description: JPEG, about 110 dpi and at most 2200 pixels on the longer side
+          headers:
+            X-Page-Width: {description: "The page's width in PDF points, the unit of the line boxes", schema: {type: number}}
+            X-Page-Height: {description: "The page's height in PDF points", schema: {type: number}}
+          content: {image/jpeg: {schema: {type: string, format: binary}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/text:
+    get:
+      summary: The text of a finished document as a file to download; pages are separated by a form feed line
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Plain text
+          content: {text/plain: {schema: {type: string}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/jsonl:
+    get:
+      summary: The page records of a finished document as a file to download, one JSON line per page
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: JSON lines, as `fugu-ocr <pdf> --json` writes them
+          content: {application/x-ndjson: {schema: {type: string}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/documents/{id}/html:
+    get:
+      summary: One self-contained HTML file showing every page with the boxes of the lines read (what `--html` writes)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: HTML
+          content: {text/html: {schema: {type: string}}}
         "401": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /v1/read:
@@ -69,6 +152,7 @@ paths:
           in: query
           description: Seconds to wait before answering 202 (default 60, at most 3600)
           schema: {type: number, default: 60}
+        - {$ref: "#/components/parameters/Name"}
       requestBody: {$ref: "#/components/requestBodies/Pdf"}
       responses:
         "200":
@@ -82,16 +166,27 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
         "411": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
 components:
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: string, pattern: "^[0-9a-f]{32}$"}}
+    PageNumber: {name: page, in: path, required: true, description: "Counted from 1", schema: {type: integer, minimum: 1}}
+    Name:
+      name: name
+      in: query
+      description: A name for the document in the app's list (only its last path part is kept). Never used for files.
+      schema: {type: string}
   securitySchemes:
     bearer: {type: http, scheme: bearer}
   requestBodies:
     Pdf:
       required: true
-      description: The PDF as the raw body, or as the file part of a form. Content-Length is required. Default size limit 50 MB.
+      description: >
+        The PDF as the raw body, or as the file part of a form. A PNG or JPEG is taken too, as a one-page PDF.
+        Content-Length is required. Default size limit 50 MB.
       content:
         application/pdf: {schema: {type: string, format: binary}}
         application/octet-stream: {schema: {type: string, format: binary}}
@@ -100,7 +195,7 @@ components:
             type: object
             required: [file]
             properties:
-              file: {type: string, format: binary, description: "The PDF. Its file name is ignored."}
+              file: {type: string, format: binary, description: "The PDF. Its file name is only shown in the app's list."}
   responses:
     Error:
       description: The request was refused
@@ -113,6 +208,22 @@ components:
       required: [status]
       properties:
         status: {type: string}
+        pages_rendered: {type: integer, description: "Page pictures rendered since the service started (not those served from disk)"}
+    Summary:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [queued, reading, done, failed]}
+        name: {type: string, description: "The name the document was sent with, or empty"}
+        bytes: {type: integer, nullable: true}
+        pages: {type: integer, description: "When done: pages read"}
+        first_page: {type: integer, description: "When done: the number of the first page read"}
+        seconds: {type: number, nullable: true, description: "When done: from submission to result"}
+        pages_total: {type: integer, nullable: true, description: "While reading: pages in the PDF"}
+        pages_read: {type: integer, description: "While reading: pages read so far"}
+        error: {type: string, description: "When failed"}
+        page: {type: integer, nullable: true, description: "When failed: the page that failed, if one did"}
     Document:
       type: object
       required: [id, status]
