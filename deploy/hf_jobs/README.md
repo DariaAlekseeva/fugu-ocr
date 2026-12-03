@@ -3,10 +3,16 @@
 Read a large batch of page images or PDFs on rented machines that start when you run the command and stop when the work is
 done. You pay by the minute; there is no service to keep running. Two scripts, the same apart from the reader:
 
-| Script | Reader | Machine (default) | Speed, measured |
-|---|---|---|---|
-| [`fugu-ocr.py`](fugu-ocr.py) | Full reader: scans, and wherever every figure matters | `a10g-small` GPU ($1.00 an hour) | 9.2 pages a second on report PDFs, start-up included (1,309 pages in 142 s) |
-| [`fugu-ocr-cpu.py`](fugu-ocr-cpu.py) | Small reader, no PyTorch: clean, born-digital pages | `cpu-upgrade` | about 0.5 s a page per core |
+| Script | Reader | Machine (default) | Pages a second per job | A million pages |
+|---|---|---|---|---|
+| [`fugu-ocr.py`](fugu-ocr.py) | Full reader: scans, and wherever every figure matters | `a10g-small` GPU, $1.00 an hour | 5.9 | about $47 |
+| [`fugu-ocr-cpu.py`](fugu-ocr-cpu.py) | Small reader, no PyTorch: clean, born-digital pages | `cpu-upgrade`, 8 cores, $0.03 an hour | 4.7 to 6.9 | about $1.20 to $1.80 |
+
+Measured on Hugging Face Jobs on 3 December 2026: the 4,999 page images of DocLayNet v1.2's test split
+(`docling-project/DocLayNet-v1.2`, about 1,000 pixels a side), 0 errors on every run. GPU: one job, the steady rate between
+output parts. CPU: six jobs side by side (`--shard i/6`), whole run including start-up; two of the six ran at 1.8 to 1.9
+pages a second, cause not yet known (each part's log line now gives its fetch, read and upload times).
+`--flavor a10g-large` (12 cores, $1.50 an hour) reads 7.6 pages a second: faster, but about $55 a million pages.
 
 Hugging Face Jobs needs pay-as-you-go credit on your account and the `hf` CLI (1.32 or later reads the machine and token
 from the script itself). A smoke test on the demo dataset the other OCR recipes use:
@@ -26,9 +32,10 @@ rows; with `--charts`, the values of charts drawn in PDFs, beta) and `error`. Lo
 `datasets.load_dataset("<your-name>/fugu-ocr-demo", data_dir="data")`. Running the same command again skips the parts
 already written, so a stopped job can be restarted.
 
-**A million pages:** start N jobs side by side, each with `--shard i/N`. Each job streams only its own files of the
-dataset (with fewer files than jobs it falls back to every N-th row and says so). At about 9-11 pages a second per A10G,
-a million pages are about 30 GPU-hours, roughly $30 at `a10g-small` prices, and 20 jobs finish in about 1.5 hours:
+**A million pages:** start N jobs side by side, each with `--shard i/N`; Hugging Face has no built-in way to spread one
+job over machines. Each job streams only its own files of the dataset (with fewer files than jobs it falls back to every
+N-th row and says so). Jobs bill by the minute and each pays about a minute of start-up, so give every job at least
+20 to 30 minutes of work. On GPUs, 20 jobs read a million pages in about 2.5 hours for about $47:
 
 ```bash
 for i in $(seq 0 19); do
@@ -38,5 +45,8 @@ for i in $(seq 0 19); do
 done
 ```
 
-Each job spends about a minute starting: installing (about 20 s on a GPU machine), then the weights and models (about
-30 s). Measured on an A10G with the same script under `uv run`; Hugging Face's own start-up time comes on top.
+On CPUs, 100 jobs (`--shard $i/100`, `fugu-ocr-cpu.py`, `--flavor cpu-upgrade`) read a million clean pages in about half
+an hour for under $2.
+
+Each job spends about a minute starting: installing, then the weights and models. The GPU script sizes its reader workers
+to the machine's memory and GPU memory, and the CPU script runs one reader per two of the container's cores.

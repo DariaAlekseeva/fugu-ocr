@@ -221,7 +221,7 @@ def main(argv=None):
     ap.add_argument("--output-column", default="markdown", help="name of the text column (default: markdown)")
     ap.add_argument("--max-samples", type=int, default=None, help="stop after this many images or PDFs (a smoke test)")
     ap.add_argument("--shard", type=shard_arg, default=(0, 1), metavar="i/N", help="this job's share when N jobs run side by side (default 0/1)")
-    ap.add_argument("--chunk-size", type=int, default=1000, help="images or PDFs per output part (default 1000)")
+    ap.add_argument("--chunk-size", type=int, default=None, help="images or PDFs per output part (default: 1000 on a GPU, 200 on a CPU, so fetching overlaps reading)")
     ap.add_argument("--charts", action="store_true", help="also read charts drawn in the PDFs (beta; PDF input only)")
     ap.add_argument("--procs", type=int, default=None, help="reader processes (default: 1 on a GPU, one per 2 cores on a CPU)")
     ap.add_argument("--threads", type=int, default=None, help="threads per reader process (default: 2 on a CPU)")
@@ -231,6 +231,7 @@ def main(argv=None):
     cores = cpus()
     if args.procs is None: args.procs = 1 if READER == "full" else max(1, cores // 2)
     if args.threads is None and READER == "small": args.threads = 2
+    if args.chunk_size is None: args.chunk_size = 1000 if READER == "full" else 200
     ram, gpu = ram_gb(), gpu_gb()
     if args.workers is None and READER == "full" and gpu:    # each worker holds its own models: about 4 GiB of RAM and 5 GiB of GPU memory;
         args.workers = max(1, min(8, cores - 1, int(ram // 4.5), int(gpu // 5)))     # one core stays free to prepare pages
@@ -246,9 +247,12 @@ def main(argv=None):
         def produce():
             try:
                 chunk, k = [], 0
+                t = time.time()
                 def hand_over(chunk, k):
+                    nonlocal t
                     name, work = f"part-{k:05d}.parquet", Path(tmp, f"c{k}")
-                    ready.put((name, chunk, work, None if name in sink.done else prepare(chunk, work)))
+                    names = None if name in sink.done else prepare(chunk, work)
+                    ready.put((name, chunk, work, names, time.time() - t)); t = time.time()     # fetch + prepare time of this chunk
                 for m, piece in enumerate(pieces(args)):
                     if args.max_samples is not None and m >= args.max_samples: break
                     chunk.append(piece)
@@ -259,18 +263,21 @@ def main(argv=None):
                 ready.put(e)
 
         def upload(name, rows, line):
-            sink.put(name, rows, args.output_column); log(line)
+            u = time.time(); sink.put(name, rows, args.output_column); log(line.replace("{upload}", f"{time.time() - u:.0f}"))
 
         threading.Thread(target=produce, daemon=True).start()
         uploads = concurrent.futures.ThreadPoolExecutor(max_workers=1); pending = []
-        while (item := ready.get()) is not None:
+        while True:
+            w = time.time(); item = ready.get(); waited = time.time() - w          # the reader idle, waiting for pages
+            if item is None: break
             if isinstance(item, BaseException): raise item
-            name, chunk, work, names = item
+            name, chunk, work, names, fetched = item
             if names is None: log(f"{name}: already there, skipped"); continue
-            rows = read_chunk(chunk, names, args, work); shutil.rmtree(work, ignore_errors=True)
+            r = time.time(); rows = read_chunk(chunk, names, args, work); read_s = time.time() - r; shutil.rmtree(work, ignore_errors=True)
             pages += sum(1 for r in rows if not r["error"]); errors += sum(1 for r in rows if r["error"]); docs += len(chunk)
             el = time.time() - t0
-            pending.append(uploads.submit(upload, name, rows, f"{name}: {len(chunk)} inputs, {len(rows)} rows; total {pages} pages in {el:.0f} s ({pages / max(el, 1e-9):.2f} pages/s), {errors} errors"))
+            pending.append(uploads.submit(upload, name, rows, f"{name}: {len(chunk)} inputs, {len(rows)} rows (fetch+prepare {fetched:.0f} s, reader waited {waited:.0f} s, read {read_s:.0f} s = {len(rows) / max(read_s, 1e-9):.2f} pages/s, upload {{upload}} s); "
+                                          f"total {pages} pages in {el:.0f} s ({pages / max(el, 1e-9):.2f} pages/s), {errors} errors"))
         for f in pending: f.result()                            # an upload that failed fails the job, so a re-run redoes that part
     log(f"done: {docs} inputs, {pages} pages, {errors} errors, {time.time() - t0:.0f} s")
 
