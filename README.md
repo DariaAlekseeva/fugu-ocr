@@ -320,6 +320,8 @@ You may run Fugu OCR inside your own organisation, for commercial work too, or f
 (PolyForm Internal Use 1.0.0 or PolyForm Noncommercial 1.0.0, at your choice; see [LICENSE.md](https://github.com/fugu-ai/fugu-ocr/blob/main/LICENSE.md)).
 You may not offer it to others as a hosted service or redistribute it; demos published by Fugu AI are the exception.
 
+**A hosted service from Fugu AI is coming soon.** For other licences, reach us on GitHub, Hugging Face or X ([@ai_fugu](https://x.com/ai_fugu)).
+
 ## Development
 
 ```bash
