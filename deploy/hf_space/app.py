@@ -15,7 +15,20 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 EXAMPLES = ["scan.pdf", "statement.pdf", "bar_chart.pdf"]
 SHIPPED = {hashlib.sha256((HERE / "examples" / f).read_bytes()).digest() for f in EXAMPLES}  # Gradio's copies stay
-MAX_PAGES, MAX_MB = 10, 20
+MAX_PAGES, MAX_MB = 5, 20
+
+
+def cpus():
+    """Cores this container may use: its cgroup quota, else its CPU affinity (os.cpu_count() gives the host's)."""
+    try:
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()[:2]
+        if quota != "max": return max(1, int(int(quota) / int(period)))
+    except (OSError, ValueError): pass
+    try: return len(os.sched_getaffinity(0))
+    except AttributeError: return os.cpu_count() or 1
+
+
+AT_ONCE = 3 if cpus() >= 8 else 1       # free hardware (2 cores): one document at a time; CPU Upgrade (8 cores): three, 2 threads each
 CLI = [sys.executable, "-c", "import sys; from fugu_ocr.cli import main; sys.exit(main())"]
 MODES = ["Auto", "OCR only"]  # Auto = fugu-ocr quick: the small reader, and the PDF's own text where it checks out
 PDF_TEXT, PIXELS, CHART, REFUSED = "#1F7A8C", "#E07A1F", "#0E1B2A", "#C0392B"
@@ -257,5 +270,5 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
     page_no.change(show, [pages, page_no], outputs, api_visibility="private")
 
 if __name__ == "__main__":
-    demo.queue(default_concurrency_limit=1, max_size=20).launch(theme=THEME, css=CSS, max_file_size=f"{MAX_MB}mb",
+    demo.queue(default_concurrency_limit=AT_ONCE, max_size=50).launch(theme=THEME, css=CSS, max_file_size=f"{MAX_MB}mb",
                                                                   run_history=False, footer_links=["gradio", "settings"])     # no "Use via API": the demo is not a free OCR service
