@@ -1,0 +1,19 @@
+# Publishes to PyPI when a GitHub release is published, with PyPI trusted publishing: no token is stored.
+# PyPI side: project fugu-ocr, owner fugu-ai, repository fugu-ocr, workflow publish.yml, environment pypi.
+name: publish
+on:
+  release:
+    types: [published]
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: The release tag must match the package version
+        run: test "${GITHUB_REF_NAME#v}" = "$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)"
+      - run: uv build
+      - run: uv publish --trusted-publishing always

@@ -1,0 +1,20 @@
+name: test
+on: [push, pull_request]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      FUGU_OCR_GPU: none   # small reader on the CPU
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      # The base install: no PyTorch. Tests of the full reader skip themselves.
+      - run: uv venv --python 3.12 && uv pip install -e . "pytest>=8"
+      # Downloads the small reader's two graphs (about 4 MB) from the Hugging Face model repository.
+      - run: .venv/bin/fugu-ocr weights --reader small
+      - run: .venv/bin/python -m pytest -q
