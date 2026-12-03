@@ -66,6 +66,14 @@ Line reader (and, where they apply, the small reader)
   --cjk auto|off           Japanese and Korean lines (default auto); --image-drop also drops lines inside pictures of a CJK page
   --cell-fallback auto|off the cell reader takes over a page the line reader cannot read and that is Cyrillic (default auto)
   --no-split-columns       do not split found lines at column gaps (on by default; --split-columns is accepted and changes nothing)
+  --no-table-rows          (rows are the default) in the text, the cells of a table row are on one line, left to right, joined by
+                           two blanks, so a label stays with its figures; columns are NOT aligned (nothing stands for an empty
+                           cell). JSON lines of one row carry the same "row". On charts, axis ticks may be paired like a row.
+                           --no-table-rows gives one cell per line, as before 2 Dec 2026. Not applied with --layout,
+                           --layout-text or --reader cell.
+  --table-columns          off by default: a table row is tab-separated, one field per estimated column, empty where the row has
+                           no cell; JSON lines also carry "col" (and "cols"), an estimate. It can put a figure in the wrong
+                           field on tables with empty or merged cells. --no-table-rows wins over it.
   --no-end-marks           do not look past a line's ends for a cut-off minus sign or bracket (on by default)
   --no-rescue              do not correct look-alike characters in amounts and percentages from the reader's second choice (on
                            by default; --rescue-amounts and --rescue-percent name its two parts). Corrected characters carry
@@ -198,6 +206,116 @@ RESCUE_AMOUNTS = True
 STRIP_END_MARKS = True
 SPLIT_COLUMNS = True
 def split_columns_on(a): return "--no-split-columns" not in a and (SPLIT_COLUMNS or "--split-columns" in a)
+TABLE_ROWS = True
+TABLE_COLUMNS = False
+TABLE_SEP = "  "
+def table_columns_on(a): return TABLE_COLUMNS or "--table-columns" in a
+def table_rows_on(a): return (TABLE_ROWS or table_columns_on(a)) and "--no-table-rows" not in a and "--layout" not in a and "--layout-text" not in a
+def table_rows(B, ls, texts, on, keep=lambda i: True, stored=False):
+    order, row, col = [], {}, {}; k = 0; rows = B.reading_rows(ls, [_is_figure_cell(t) for t in texts], [sum(sum(c.isalpha() for c in w) >= 2 for w in t.split()) >= 4 for t in texts]) if on and ls else B.reading_rows(ls) if ls else []
+    if stored:
+        real = lambda c: [i for i in c if i is not None]
+        split = [g for g, c in enumerate(rows) if len(real(c)) > 1 and real(c) != list(range(real(c)[0], real(c)[0] + len(real(c))))]
+        seg = []
+        for g in split:
+            if seg and g - seg[-1][1] <= 4: seg[-1][1] = g
+            else: seg.append([g, g])
+        start = {a: b for a, b in seg}; items = []; g = 0
+        while g < len(rows):
+            block = rows[g:start.get(g, g) + 1]; items.append((min(i for c in block for i in real(c)), block)); g += len(block)
+        rows = [c for _, block in sorted(items, key=lambda t: t[0]) for c in block]
+    cols = table_columns(rows, ls, texts) if on else {}
+    for g, cells in enumerate(rows):
+        kept = [i for i in cells if i is not None and keep(i)]; order += kept
+        if kept and g in cols:
+            row.update((i, k) for i in kept); col.update((i, cols[g][i]) for i in kept); k += 1
+    return order, row, col
+TABLE_COL = 1.0
+def fig_groups(t):
+    out = []; pre = ""
+    for tok in t.split():
+        if _RE_FIG_SIGN.fullmatch(tok):
+            if tok[-1] in "%)]*" and out and not pre: out[-1] += " " + tok
+            else: pre += tok + " "
+        else: out.append(pre + tok); pre = ""
+    if pre: out.append(pre.strip()) if not out else out.__setitem__(-1, out[-1] + " " + pre.strip())
+    return out
+def row_keys(row, col, i, columns=False):
+    return {} if i not in row else {"row": row[i]} if not columns else {"row": row[i], "col": col[i][0], **({"cols": list(col[i][2])} if len(col[i]) > 2 else {})}
+def table_columns(rows, ls, texts):
+    out = {}; tab = [g for g, c in enumerate(rows) if len(c) > 1]; blocks = []
+    for g in tab:
+        if blocks and g - blocks[-1][-1] <= 3: blocks[-1].append(g)
+        else: blocks.append([g])
+    x0 = lambda i: ls[i][3]; x1 = lambda i: ls[i][4]
+    for block in blocks:
+        cells = [i for g in block for i in rows[g] if i is not None]; h = float(np.median([ls[i][2] for i in cells]))
+        sign = {i for i in cells if _RE_FIG_SIGN.fullmatch(texts[i].strip())}
+        digit = sorted((i for i in cells if i not in sign and _is_figure_cell(texts[i]) and any(c.isdigit() for c in texts[i])), key=x1)
+        multi = {i: len(fig_groups(texts[i])) for i in digit}; multi = {i: m for i, m in multi.items() if m > 1}; span = {}; pend = []
+        digit = [i for i in digit if i not in multi]
+        fig = []; where = {}; text = []
+        for i in digit:
+            if fig and x1(i) - fig[-1][1] <= TABLE_COL * h: fig[-1][0] = min(fig[-1][0], x0(i)); fig[-1][1] = x1(i)
+            else: fig.append([x0(i), x1(i)])
+            where[i] = fig[-1]
+        rowof = {i: g for g in block for i in rows[g] if i is not None}; merged = True
+        while merged:
+            merged = False
+            for a_, b_ in zip(fig, fig[1:]):
+                if min(a_[1], b_[1]) > max(a_[0], b_[0]) and not {rowof[i] for i in digit if where[i] is a_} & {rowof[i] for i in digit if where[i] is b_}:
+                    for i in digit:
+                        if where[i] is b_: where[i] = a_
+                    a_[0] = min(a_[0], b_[0]); a_[1] = max(a_[1], b_[1]); fig = [c for c in fig if c is not b_]; merged = True; break
+        for i in sorted(multi, key=x1):
+            over = [c for c in fig if x0(i) < c[1] <= x1(i) + TABLE_COL * h]
+            if len(over) == multi[i]: span[i] = over; where[i] = over[0]
+            elif len(over) > 1: where[i] = over[-1]
+            elif pend and x1(i) - x1(pend[-1][-1]) <= TABLE_COL * h: pend[-1].append(i)
+            else: pend.append([i])
+        for group in pend:
+            lo = min(map(x0, group)); hi = max(map(x1, group)); m = multi[group[0]] if len(group) > 1 and len({multi[i] for i in group}) == 1 else 1
+            last = next((c for c in fig if abs(c[1] - hi) <= TABLE_COL * h), None) or [lo + (hi - lo) * (m - 1) / m, hi]
+            new = [[lo + (hi - lo) * j / m, lo + (hi - lo) * (j + 1) / m] for j in range(m - 1)] + [last]; fig += [c for c in new if not any(c is q for q in fig)]
+            for i in group:
+                where[i] = new[0] if m > 1 else last
+                if m > 1: span[i] = new
+        for i in sorted((i for i in cells if i not in sign and i not in where), key=x0):
+            ov = [(min(x1(i), c[1]) - max(x0(i), c[0]), n) for n, c in enumerate(fig)]
+            if ov and max(ov)[0] > 0: where[i] = fig[max(ov)[1]]; continue
+            if text and x0(i) <= text[-1][1]: text[-1][1] = max(text[-1][1], x1(i))
+            else: text.append([x0(i), x1(i)])
+            where[i] = text[-1]
+        columns = sorted(fig + text, key=lambda c: (c[0] + c[1]) / 2); lead = int(any(rows[g][0] is None for g in block) and any(columns[0] is c for c in fig))
+        place = {id(c): n + lead for n, c in enumerate(columns)}; n = len(columns) + lead
+        for g in block:
+            real = [i for i in rows[g] if i is not None]; plain = [i for i in real if i not in sign]; f = {i: place[id(where[i])] for i in plain}
+            for i in real:
+                if i in sign: f[i] = f[min(plain, key=lambda j: max(x0(j) - x1(i), x0(i) - x1(j)))] if plain else min(place.values())
+            out[g] = {i: (f[i], n, tuple(place[id(c)] for c in span[i])) if i in span else (f[i], n) for i in real}
+    return out
+def rows_text(order, row, col, text, columns=False):
+    out = []; last = None
+    for i in order:
+        k = row.get(i); t = text(i)
+        if k is None:
+            last = None
+            if t is not None: out.append(t)
+            continue
+        f = col[i]
+        if columns:
+            if k != last: out.append([""] * f[1]); last = k
+            if not t: continue
+            parts = fig_groups(t) if len(f) > 2 else []
+            for j, part in (zip(f[2], parts) if len(f) > 2 and len(parts) == len(f[2]) else [(f[2][-1] if len(f) > 2 else f[0], t)]):
+                out[-1][j] = (out[-1][j] + " " + part) if out[-1][j] else part
+            continue
+        if not t: continue
+        t = " ".join(t.split()); sign = bool(_RE_FIG_SIGN.fullmatch(t))
+        if k != last: out.append(t); last = k
+        else: out[-1] += (" " if f[0] == prev[0] and (sign or prev[1]) else TABLE_SEP) + t
+        prev = (f[0], sign)
+    return "\n".join(x if isinstance(x, str) else "\t".join(x) for x in out)
 WORD_MIN_CONF = 0.8
 WORKERS = 8
 LINE_OFF = ("--letters", "--scan", "--fix", "--fix-edits", "--pitch", "--drop", "--big", "--plain", "--no-zoom", "--undouble")
@@ -766,6 +884,19 @@ def _is_table_cell(tx):
 _is_amount_cell = _is_table_cell
 
 
+_FIG_DASH = "-\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+_FIG_WORDS = frozenset(("n/a", "na", "n.a.", "n.a", "n/m", "nm", "n.m.", "nil", "none", "million", "millions", "billion", "thousand", "trillion", "mil", "mn", "bn", "pts", "bps", "bp", "pp", "x"))
+_RE_FIG_TOKEN = re.compile(r"[(\[]?[+\-\u2212\u2013\u25b3\u25b2\u00b1]?(?:(?:US|C|A|S|HK|NZ)?\$|[\u20ac\u00a3\u00a5\u20bd])?[+\-\u2212\u2013]?\(?[\d\u00bd\u00bc\u00be][\d\u00bd\u00bc\u00be.,'\u2019/:\-]*(?:%|\u2030|x|X|pp|pts?|bps?|p|c|k|m|mm|mn|bn|b|t)?[)\]]?[%*\u2020\u2021\u00b9\u00b2\u00b3\u2074-\u2079\u2070]*[)\]]?[,;.]?")
+_FIG_CODES = frozenset("USD EUR GBP CHF JPY CAD AUD CNY RMB HKD SGD INR KRW BRL MXN SEK NOK DKK PLN CZK HUF TRY ZAR RUB".split())
+_RE_FIG_PERIOD = re.compile(r"(?:FY|CY|Q[1-4]|[1-4]Q|H[12]|[12]H|YTD|FYTD|LTM|TTM|QTD|MTD)['\u2019]?\d{0,4}|\d{1,2}-(?:yrs?|years?|mos?|months?)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[-'\u2019]?\d{0,4},?|['\u2019]\d{2}", re.IGNORECASE)
+_RE_FIG_SIGN = re.compile(r"[$\u20ac\u00a3\u00a5\u20bd%()\[\]*\u00b1+]+")
+
+
+def _is_figure_cell(tx):
+    toks = tx.split()
+    return bool(toks) and all(_RE_FIG_TOKEN.fullmatch(t) or all(c in _FIG_DASH for c in t) or t.lower() in _FIG_WORDS or t in _FIG_CODES or _RE_FIG_SIGN.fullmatch(t) or _RE_FIG_PERIOD.fullmatch(t) for t in toks)
+
+
 def _is_year_header(tx):
     return bool(_RE_YEAR_HDR.match(tx.strip()))
 
@@ -1253,7 +1384,7 @@ def read_image_line(net, lm, img, dev, half, a=(), chars=True, prof=None, pdf=No
                         for it in crec.get(key, ()): it["box"] = [round(v / cs0, 2) for v in it["box"]]
                 why = f"line reader: {nf} of {nc} characters U+FFFD; cell reader: {cy} Cyrillic-only letters, {ot} of other scripts"
                 return {"text": crec.pop("text"), "reader": "cell", "reason": why, **crec}, n + " (cell reader: Cyrillic page)", note + f" | Cyrillic: read by the cell reader ({why})"
-    mc = float(opt(a, "--line-min-conf", LINE_MIN_CONF)); order = [i for i in (B.reading_order(ls) if ls else []) if rd[i][2] >= mc or rd[i][3] in ("cjk", "hand")]; tick("reading order")
+    mc = float(opt(a, "--line-min-conf", LINE_MIN_CONF)); order, trow, tcol = table_rows(B, ls, [r[0] for r in rd], table_rows_on(a), lambda i: rd[i][2] >= mc or rd[i][3] in ("cjk", "hand")); tick("reading order")
     k = 72 / 115.2; f = 1 / (2 * sc)
     def band(l, x0, x1):
         ya, yb = l[0] + l[1] * x0, l[0] + l[1] * x1; return [x0, min(ya, yb) - l[2] / 2, x1, max(ya, yb) + l[2] / 2]
@@ -1295,7 +1426,7 @@ def read_image_line(net, lm, img, dev, half, a=(), chars=True, prof=None, pdf=No
         rd, audit = _rescue_amounts(rd, order, wd, ls, f * k)
     if signs: rd, wd, audit = _rescue_signs(rd, order, wd, sinfo, audit)
     shown = lambda ns: [rd[order[n]][0] for n in ns if not wd or rd[order[n]][0]]
-    rec = {"text": "\n".join(shown(range(len(order))))}
+    rec = {"text": rows_text(order, trow, tcol, lambda i: rd[i][0] if not wd or rd[i][0] else None, table_columns_on(a)) if trow else "\n".join(shown(range(len(order))))}
     if chars or lay_on:
         lb = np.array([band(ls[i], ls[i][3], ls[i][4]) for i in order], np.float64).reshape(-1, 4) * f
     if chars:
@@ -1307,7 +1438,7 @@ def read_image_line(net, lm, img, dev, half, a=(), chars=True, prof=None, pdf=No
         n_chars = sum(len(rd[i][1]) for i in order)
     pts = lambda b: [round(float(v) * k, 2) for v in b]
     if chars:
-        rec["lines"] = [{"text": rd[i][0], "conf": round(rd[i][2], 3), "box": b, "script": rd[i][3]} for i, b in zip(order, _round_box_points(back(lb), k))]
+        rec["lines"] = [{"text": rd[i][0], "conf": round(rd[i][2], 3), "box": b, "script": rd[i][3], **row_keys(trow, tcol, i, table_columns_on(a))} for i, b in zip(order, _round_box_points(back(lb), k))]
         rec["chars"] = [{"c": c[0], "conf": round(c[1], 3), "box": b, "line": n, **({"dropped": True} if x else {})} for (n, c), b, x in zip(cl, _round_box_points(back(cb), k), dm)]
         if audit:
             offset = 0
@@ -1554,12 +1685,12 @@ def read_image_strip(sm, img, dev, a, chars=False):
                         ls_new.append(ls[idx])
                         dec_new.append(dec[idx])
             ls, dec = ls_new, dec_new
-    order = [i for i in B.reading_order(ls) if dec[i][1] >= mc]
+    order, trow, tcol = table_rows(B, ls, [d[0] for d in dec], table_rows_on(a), lambda i: dec[i][1] >= mc)
     raw = "\n".join(dec[i][0] for i in order)
     fixed = fastpipe.script_fix(raw) if raw else ""
     fixed_lines = fixed.split("\n") if fixed else []
     k = 72.0 / (2 * 115.2)
-    rec = {"text": fixed}
+    rec = {"text": rows_text(order, trow, tcol, dict(zip(order, fixed_lines)).get, table_columns_on(a)) if trow else fixed}
     if chars:
         rec["lines"] = []
         for idx_l, tx in zip(order, fixed_lines):
@@ -1568,7 +1699,7 @@ def read_image_strip(sm, img, dev, a, chars=False):
             cy, ot = fastpipe._votes(tx)
             rec["lines"].append({"text": tx, "conf": round(dec[idx_l][1], 3),
                                  "box": [round(float(v) * k, 2) for v in (x0, yc - 0.5 * hh, x1, yc + 0.5 * hh)],
-                                 "script": "cyrillic" if cy > ot else "latin"})
+                                 "script": "cyrillic" if cy > ot else "latin", **row_keys(trow, tcol, idx_l, table_columns_on(a))})
     return rec, f"{len(order)} lines ({len(ls) - len(order)} dropped, conf < {mc:g}) (strip reader)", ""
 
 
@@ -1710,6 +1841,14 @@ def _tl_mode(a):
     return None
 
 
+def _tl_table_rows(lines, ord_name, a):
+    plain = lambda: (lines, "\n".join(l["text"] for l in lines))
+    if not table_rows_on(a) or len(lines) < 2: return plain()
+    B = _LM["B"]; ls = [((l["box"][1] + l["box"][3]) / 2, 0.0, l["box"][3] - l["box"][1], l["box"][0], l["box"][2]) for l in lines]; texts = [l["text"] for l in lines]
+    order, row, col = table_rows(B, ls, texts, True, stored=ord_name == "stored")
+    if not row: return plain()
+    tc = table_columns_on(a); return [{**lines[i], **row_keys(row, col, i, tc)} for i in order], rows_text(order, row, col, texts.__getitem__, tc)
+
 def _tl_finish_page(prep, ok, K, net, lm, doc1, pg_idx, img, dev, half, a, chars=False, pdf=None, sm=None):
     tlf = _tl_mods()["tl_fast"]
     SCALE = tlf.SCALE
@@ -1748,18 +1887,18 @@ def _tl_finish_page(prep, ok, K, net, lm, doc1, pg_idx, img, dev, half, a, chars
             if cand_boxes:
                 def _read_reg(im_crop):
                     if sm is not None:
-                        prec, _, _ = read_image_strip(sm, im_crop, dev, ["--no-split-columns"], chars=True)
+                        prec, _, _ = read_image_strip(sm, im_crop, dev, ["--no-split-columns", "--no-table-rows"], chars=True)
                     else:
-                        prec, _, _ = read_image_line(net, lm, im_crop, dev, half, ["--no-split-columns", "--cjk", "off"], chars=True)
+                        prec, _, _ = read_image_line(net, lm, im_crop, dev, half, ["--no-split-columns", "--no-table-rows", "--cjk", "off"], chars=True)
                     return prec.get("lines", [])
                 pix_lines = tlf.ocr_leftover_regions_fast(prep, cand_boxes, _read_reg)
+        out_lines, text = _tl_table_rows(out_lines, ord_name, a)
         if pix_lines:
-            out_lines = out_lines + pix_lines
+            out_lines = out_lines + pix_lines; text = "\n".join([text] + [l["text"] for l in pix_lines])
             path = "text_layer+pixels"
         else:
             path = "text_layer"
         reason = f"fast;ink_ok;reader_{ok}/{K};order_{ord_name}"
-        text = "\n".join(l["text"] for l in out_lines)
         rec = {"text": text, "path": path, "path_reason": reason}
         if chars:
             rec["lines"] = out_lines
@@ -1772,25 +1911,24 @@ def _tl_finish_page(prep, ok, K, net, lm, doc1, pg_idx, img, dev, half, a, chars
     out_lines, ord_name = prep["pdf_lines"]
     if not out_lines:
         return _fallback("empty_pdf_lines")
-    path = "text_layer"
+    path = "text_layer"; out_lines, text = _tl_table_rows(out_lines, ord_name, a)
     lboxes = prep.get("leftover_boxes") or []
     if lboxes:
         lkind = prep.get("leftover_kind") or "raster_text"
         def _read_reg_v(im_crop):
             if sm is not None:
-                prec, _, _ = read_image_strip(sm, im_crop, dev, ["--no-split-columns"], chars=True)
+                prec, _, _ = read_image_strip(sm, im_crop, dev, ["--no-split-columns", "--no-table-rows"], chars=True)
             else:
-                prec, _, _ = read_image_line(net, lm, im_crop, dev, half, ["--no-split-columns", "--cjk", "off"], chars=True)
+                prec, _, _ = read_image_line(net, lm, im_crop, dev, half, ["--no-split-columns", "--no-table-rows", "--cjk", "off"], chars=True)
             return prec.get("lines", [])
         pix_lines = tlf.ocr_leftover_regions_fast(prep, lboxes, _read_reg_v)
         if pix_lines:
-            out_lines = out_lines + pix_lines
+            out_lines = out_lines + pix_lines; text = "\n".join([text] + [l["text"] for l in pix_lines])
             path = "text_layer+pixels"
     fixes = prep.get("ocr_fixes") or []
     reason = (f"ink_ok;reader_{ok}/{K};amounts_{prep['amount_count']};"
               f"cells_{prep['cell_count']};order_{ord_name}"
               + (f";ocr_fix_{len(fixes)}" if fixes else ""))
-    text = "\n".join(l["text"] for l in out_lines)
     rec = {"text": text, "path": path, "path_reason": reason}
     if chars:
         rec["lines"] = out_lines

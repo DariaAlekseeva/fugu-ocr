@@ -5,10 +5,14 @@ reports, filings, invoices and receipts. It is small enough to run on your own m
 
 ```console
 $ fugu-ocr demo
---- page 1: 49 lines [text_layer: fast;ink_ok;reader_12/12;order_reading_order] | render 0 ms, read 530 ms ---
+--- page 1: 49 lines [text_layer: fast;ink_ok;reader_12/12;order_reading_order] | render 0 ms, read 261 ms ---
 Larkspur & Vane Holdings plc
 Consolidated income statement
 For the year ended 31 December 2025. In thousands of pounds, except per share amounts.
+2025  2024
+Revenue  48,216.4  44,903.7
+Cost of sales  (29,871.0)  (28,140.2)
+Gross profit  18,345.4  16,763.5
 ...
 ```
 
@@ -52,8 +56,9 @@ Output: the text on standard output; `--json out.jsonl` for one record per page 
 was read); `--html out.html` for the visual check; `--format markdown` for headings, paragraphs and tables as Markdown
 (full reader only). `fugu-ocr --help` lists the common options and `fugu-ocr --reader-help` all of them.
 
-On the sample statement the plain text lists the table's labels first and its amounts after them, one cell per line.
-Use `--format markdown` or `--layout` when rows matter.
+Plain text keeps a table row's label and figures on one line and does not align the columns. `--table-columns` gives
+tab-separated columns (it can misplace a figure on tables with empty or merged cells), and `--format markdown` (full
+reader) gives real tables.
 
 ## Two readers
 

@@ -787,28 +787,85 @@ def read_page(m, a, dev="cuda", half=True, thr=0.5, space_bias=0.0):
     fa, fc, P, Rg, _ = page_maps(m, a, dev, half); lines = decode_lines(P, Rg, a, thr)
     return lines, (read_maps(m, fa, fc, lines, dev, half, space_bias=space_bias) if lines else [])
 
-def reading_order(lines):
+def reading_rows(lines, num=None, words=None):
     idx = list(range(len(lines)))
     box = lambda i: (lines[i][3], lines[i][0] + lines[i][1] * (lines[i][3] + lines[i][4]) / 2 - lines[i][2] / 2, lines[i][4], lines[i][0] + lines[i][1] * (lines[i][3] + lines[i][4]) / 2 + lines[i][2] / 2)
-    B = {i: box(i) for i in idx}
+    B = {i: box(i) for i in idx}; yc = lambda i: (B[i][1] + B[i][3]) / 2
+    prose = None
+    if num is not None and idx:
+        X0, Y0, X1, Y1 = np.array([B[i] for i in idx], np.float64).T; H = Y1 - Y0; C = (Y0 + Y1) / 2; lng = ((X1 - X0) > TABLE_PROSE * H) & (np.ones(len(idx), bool) if words is None else np.array(words, bool))
+        near = (np.abs(C[:, None] - C[None]) <= 1.6 * np.maximum(H[:, None], H[None])) & (np.abs(X0[:, None] - X0[None]) <= np.maximum(H[:, None], H[None]))
+        prose = lng | (near & lng[None]).any(1)
+    same = lambda i, j: abs(yc(i) - yc(j)) <= TABLE_Y * min(B[i][3] - B[i][1], B[j][3] - B[j][1])
     def gaps(ids, lo, hi):
         iv = sorted((B[i][lo], B[i][hi]) for i in ids); g = []; end = iv[0][1]
         for s0, e0 in iv[1:]:
             if s0 > end: g.append((s0 - end, (end + s0) / 2))
             end = max(end, e0)
         return g
+    def place(rows, loose, at, mated):
+        mated = sorted(mated, key=yc); where = lambda row: next(k for k, q in enumerate(rows) if q is row); y = lambda row: yc(row[-1])
+        for row in loose:
+            below = [i for i in mated if yc(i) > y(row)]
+            if below: rows.insert(where(at[below[0]]), row)
+        for row in reversed(loose):
+            if not any(yc(i) > y(row) for i in mated): rows.insert(where(at[mated[-1]]) + 1, row)
+        for row in rows: row.sort(key=lambda c: -1e18 if c is None else B[c][0])
+        return rows
+    def table(l, r):
+        if num is None or sum(bool(num[i]) for i in r) < TABLE_NUM * len(r): return None
+        mate = {}
+        for i in r:
+            m = [j for j in l if same(i, j)]
+            if m and not prose[i]: mate[i] = max(m, key=lambda j: B[j][2])
+        if len(mate) < TABLE_MATE * len(r) or len(set(mate.values())) < 2: return None
+        if sum(bool(real[i]) for i in r) < TABLE_NUM * len(r):
+            m = list(set(mate.values()))
+            if np.median([B[j][2] - B[j][0] for j in m]) > TABLE_LABEL * np.median([B[j][3] - B[j][1] for j in m]): return None
+        rows = cut(l); at = {c: row for row in rows for c in row if c is not None}; loose = []
+        for i in sorted(r, key=lambda i: (yc(i), B[i][0])):
+            if i in mate: at[mate[i]].append(i); at[i] = at[mate[i]]; continue
+            row = next((q for q in loose if same(i, q[1])), None)
+            if row is None: row = [None]; loose.append(row)
+            row.append(i)
+        for row in loose:
+            if len(row) == 2 and not real[row[1]]: row.pop(0)
+        return place(rows, loose, at, mate)
     def cut(ids):
-        if len(ids) <= 1: return ids
+        if len(ids) <= 1: return [[i] for i in ids]
         gy = gaps(ids, 1, 3); gx = gaps(ids, 0, 2); hmed = float(np.median([lines[i][2] for i in ids]))
         if gx and max(gx)[0] > hmed:
             at = max(gx)[1]; l = [i for i in ids if B[i][2] <= at]; r = [i for i in ids if B[i][0] >= at]
             if l and r and len(l) + len(r) == len(ids):
-                return cut(l) + cut(r)
+                return table(l, r) or cut(l) + cut(r)
         if gy:
             at = max(gy)[1]; t = [i for i in ids if B[i][3] <= at]; b_ = [i for i in ids if B[i][1] >= at]
             if t and b_ and len(t) + len(b_) == len(ids): return cut(t) + cut(b_)
-        return sorted(ids, key=lambda i: (B[i][1], B[i][0]))
-    return cut(idx)
+        return leaf(sorted(ids, key=lambda i: (B[i][1], B[i][0])))
+    def leaf(ids):
+        if num is None: return [[i] for i in ids]
+        rows = []; at = {}
+        for i in ids:
+            row = next((q for q in rows if same(i, q[0]) and all(B[i][0] >= B[c][2] or B[i][2] <= B[c][0] for c in q)), None)
+            if row is None: row = []; rows.append(row)
+            row.append(i)
+        for q in rows:
+            q.sort(key=lambda c: B[c][0]); n = max((k for k, c in enumerate(q) if real[c]), default=0)
+            if any(prose[c] for c in q[1:n + 1]): n = 0
+            for k, c in enumerate(q): at[c] = q[:n + 1] if k <= n > 0 else [c]
+        return [at[i] for i in ids if i == min(at[i], key=ids.index)]
+    real = num; rows = cut(idx)
+    while num is not None:
+        more = {c for q in rows if len(q) > 1 for c in q if c is not None and not num[c]}
+        if not more: break
+        num = [bool(n) or i in more for i, n in enumerate(num)]; rows = cut(idx)
+    return rows
+
+TABLE_PROSE = 15
+TABLE_NUM, TABLE_MATE, TABLE_Y, TABLE_LABEL = 0.6, 0.45, 0.3, 15
+
+def reading_order(lines):
+    return [i for row in reading_rows(lines) for i in row]
 
 def match(found, lab, ignore=None):
     tl = [(rows, L.geom(lab, rows)) for rows, _ in L.lines_of(lab)]

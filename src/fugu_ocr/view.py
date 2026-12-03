@@ -28,7 +28,8 @@ rect.c { fill: none; stroke: var(--hot); stroke-width: 0.5; vector-effect: non-s
 .txt { background: var(--card); border: 1px solid var(--edge); padding: 8px; font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; overflow-x: auto; }
 .txt div { white-space: pre; padding: 0 4px; border-radius: 3px; cursor: default; min-height: 1.5em; }
 .txt div.on { background: color-mix(in srgb, var(--hot) 25%, transparent); }
-.txt div.low { color: var(--dim); }
+.txt span.on { background: color-mix(in srgb, var(--hot) 45%, transparent); border-radius: 3px; }
+.txt span.low { color: var(--dim); }
 """
 
 JS = """
@@ -39,16 +40,25 @@ for (const sec of document.querySelectorAll("section")) {
   const rect = (b, cls) => { const r = document.createElementNS(NS, "rect");
     r.setAttribute("x", b[0]); r.setAttribute("y", b[1]); r.setAttribute("width", b[2] - b[0]); r.setAttribute("height", b[3] - b[1]);
     r.setAttribute("class", cls); svg.appendChild(r); return r; };
+  let row = null, last;  // the lines of one table row share a line of text, as in the reader's plain text
   page.lines.forEach((line, i) => {
-    const r = rect(line.box, "l"), d = document.createElement("div");
-    d.textContent = line.text; d.title = "confidence " + line.conf; if (line.conf < 0.8) d.className = "low";
-    txt.appendChild(d);
+    const r = rect(line.box, "l"), cell = document.createElement("span");
+    if (line.row == null || line.row !== last) { row = document.createElement("div"); row.boxes = []; txt.appendChild(row); }
+    else row.appendChild(document.createTextNode("  "));
+    last = line.row == null ? null : line.row;
+    cell.textContent = line.text; cell.title = "confidence " + line.conf; if (line.conf < 0.8) cell.className = "low";
+    row.appendChild(cell); row.boxes.push(r);
+    const mine = row;
     let chars = [];
-    const on = () => { r.classList.add("on"); d.classList.add("on"); chars = (page.chars[i] || []).map(b => rect(b, "c")); };
-    const off = () => { r.classList.remove("on"); d.classList.remove("on"); chars.forEach(c => c.remove()); };
-    for (const el of [r, d]) { el.addEventListener("mouseenter", on); el.addEventListener("mouseleave", off); }
-    r.addEventListener("click", () => d.scrollIntoView({block: "nearest"}));
+    const on = () => { r.classList.add("on"); cell.classList.add("on"); mine.classList.add("on"); chars = (page.chars[i] || []).map(b => rect(b, "c")); };
+    const off = () => { r.classList.remove("on"); cell.classList.remove("on"); mine.classList.remove("on"); chars.forEach(c => c.remove()); };
+    for (const el of [r, cell]) { el.addEventListener("mouseenter", on); el.addEventListener("mouseleave", off); }
+    r.addEventListener("click", () => mine.scrollIntoView({block: "nearest"}));
   });
+  for (const d of txt.children) {  // pointing at a row's line shows every box of the row
+    d.addEventListener("mouseenter", () => { d.classList.add("on"); d.boxes.forEach(r => r.classList.add("on")); });
+    d.addEventListener("mouseleave", () => { d.classList.remove("on"); d.boxes.forEach(r => r.classList.remove("on")); });
+  }
 }
 """
 
@@ -62,7 +72,7 @@ def page_data(record):
             chars.setdefault(c["line"], []).append(c["box"])
     if not lines and record.get("text"):  # a reader that gives no line boxes: the text alone
         return {"lines": [], "chars": [], "text": record["text"]}
-    return {"lines": [{"text": l["text"], "conf": l.get("conf", 1), "box": l["box"]} for _, l in lines],
+    return {"lines": [{"text": l["text"], "conf": l.get("conf", 1), "box": l["box"], "row": l.get("row")} for _, l in lines],
             "chars": [chars.get(i, []) for i, _ in lines]}
 
 
@@ -91,5 +101,5 @@ def write(pdf, records, out):
     with open(out, "w", encoding="utf-8") as f:
         f.write(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{name}: Fugu OCR</title><style>{CSS}</style></head><body><h1>{name}</h1>"
-                f'<p class="sub">Read by Fugu OCR. Each box is a line that was read; point at a line or its box to see the other.</p>'
+                f'<p class="sub">Read by Fugu OCR. Each box is a piece of text that was read; point at a line or a box to see the other. A table row is one line.</p>'
                 f"{''.join(parts)}<script>{JS}</script></body></html>")

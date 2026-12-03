@@ -4,6 +4,7 @@ __version__ = "0.1.0"
 
 def read(path, reader="auto", **options):
     """Read a PDF and return its pages: a list of dicts, the records `fugu-ocr <pdf> --json` writes.
+    In a page's "lines", the cells of one table row carry the same "row" number.
 
     reader: "auto" (the full reader if it is installed and this machine has a GPU, else the quick path), "quick" or
     "full" (needs the extra, fugu-ocr[full]).

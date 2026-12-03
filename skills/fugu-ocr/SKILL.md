@@ -58,8 +58,10 @@ curl -s --data-binary @report.pdf http://127.0.0.1:8000/v1/read
 ## Reading the output
 
 Standard output has a header line per page and then the page's text. Notes go to standard error. For anything beyond
-plain text, use `--json out.jsonl`: one JSON object per line, one line per page. In the plain text a table's cells can come
-one per line, a column at a time: for tables use `--format markdown`, or put rows together yourself from the line boxes.
+plain text, use `--json out.jsonl`: one JSON object per line, one line per page. In the plain text a table row is one line, its
+label and figures joined by two blanks, columns not aligned; in the JSON the cells of one row are separate `lines`
+that share a `row` number. `--table-columns` gives tab-separated columns (it can misplace a figure where cells are
+empty or merged); `--format markdown` (full reader) gives real tables.
 From Python, `from fugu_ocr import read; pages = read("report.pdf")` returns the same records as a list.
 
 ```python

@@ -17,6 +17,8 @@ Options:
   --html out.html      also write one HTML file that shows each page with the boxes of the lines read
   --format markdown    print Markdown (headings, paragraphs, tables) instead of plain text; full reader only
   --pages A-B          pages to read, counted from 1
+  --table-columns      table rows as tab-separated columns (can misplace a figure where cells are empty or merged)
+  --no-table-rows      one table cell per line, instead of a row's label and figures on one line
   --device cuda|mps|cpu      --threads N
   --layout             label blocks (heading, text, table, ...) in reading order (full reader)
 fugu-ocr --reader-help prints every reader option. fugu-ocr --version prints the version.
