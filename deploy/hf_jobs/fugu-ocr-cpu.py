@@ -43,7 +43,7 @@ read the whole input once between them, e.g. in bash:
   for i in $(seq 0 19); do hf jobs uv run --detach <script> <input> <output> --shard $i/20; done
 Smoke test first with --max-samples 20.
 """
-import argparse, io, json, os, re, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 READER = "small"         # fugu-ocr.py: "full"
@@ -93,6 +93,39 @@ def image_bytes(im):
     out = io.BytesIO(); im.save(out, "PNG"); return out.getvalue()
 
 
+def cpus():
+    """Cores this container may use: its cgroup quota, else its CPU affinity. os.cpu_count() gives the host's (64 on a
+    cpu-upgrade job that has 8), which started a reader process per pair of the host's cores."""
+    try:
+        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()[:2]
+        if quota != "max": return max(1, int(int(quota) / int(period)))
+    except (OSError, ValueError): pass
+    try:
+        q, per = int(open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read()), int(open("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read())
+        if q > 0: return max(1, q // per)
+    except (OSError, ValueError): pass
+    try: return len(os.sched_getaffinity(0))
+    except AttributeError: return os.cpu_count() or 1
+
+
+def ram_gb():
+    """Memory this container may use (its cgroup limit, else the machine's), in GiB."""
+    for f in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            v = open(f).read().strip()
+            if v.isdigit() and int(v) < 1 << 50: return int(v) / 2**30
+        except OSError: pass
+    try: return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (ValueError, OSError): return 16.0
+
+
+def gpu_gb():
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20).stdout
+        return int(out.split()[0]) / 1024
+    except Exception: return None
+
+
 def to_pdf(data):
     """Page picture bytes -> a one-page PDF (the reader takes PDFs); any image format Pillow opens."""
     from PIL import Image
@@ -105,8 +138,8 @@ def to_pdf(data):
     return out.getvalue()
 
 
-def read_chunk(chunk, args, work):
-    """Read one chunk with the fugu-ocr command (models load once per process); -> output rows."""
+def prepare(chunk, work):
+    """Write one chunk's pages into `work` as PDFs (CPU work, done while the reader reads the chunk before); -> names."""
     work.mkdir(parents=True, exist_ok=True); names = {}
     for j, (pid, kind, payload) in enumerate(chunk):
         try:
@@ -119,10 +152,15 @@ def read_chunk(chunk, args, work):
             names[j] = pid
         except Exception as e:
             names[j] = (pid, f"could not prepare the page: {e!r}"[:300])
+    return names
+
+
+def read_chunk(chunk, names, args, work):
+    """Read one prepared chunk with the fugu-ocr command (models load once per process); -> output rows."""
     files = [work / f"{j:06d}.pdf" for j, v in names.items() if isinstance(v, str)]
     procs = max(1, min(args.procs, len(files))) if files else 0
     exe = str(Path(sys.executable).with_name("fugu-ocr"))
-    flags = ["--reader", READER] + (["--threads", str(args.threads)] if args.threads else [])
+    flags = ["--reader", READER] + (["--threads", str(args.threads)] if args.threads else []) + (["--workers", str(args.workers)] if args.workers else [])
     running = []
     for p in range(procs):                                   # several reader processes on a CPU; one on a GPU (it has its own workers)
         lst = work / f"list{p}.txt"; lst.write_text("".join(f"{f}\n" for f in files[p::procs]))
@@ -187,29 +225,53 @@ def main(argv=None):
     ap.add_argument("--charts", action="store_true", help="also read charts drawn in the PDFs (beta; PDF input only)")
     ap.add_argument("--procs", type=int, default=None, help="reader processes (default: 1 on a GPU, one per 2 cores on a CPU)")
     ap.add_argument("--threads", type=int, default=None, help="threads per reader process (default: 2 on a CPU)")
+    ap.add_argument("--workers", type=int, default=None, help="GPU reader's worker processes (default: by cores, memory and GPU memory)")
     ap.add_argument("--private", action="store_true", help="create the output dataset as private")
     args = ap.parse_args(argv)
-    cores = os.cpu_count() or 1
+    cores = cpus()
     if args.procs is None: args.procs = 1 if READER == "full" else max(1, cores // 2)
     if args.threads is None and READER == "small": args.threads = 2
+    ram, gpu = ram_gb(), gpu_gb()
+    if args.workers is None and READER == "full" and gpu:    # each worker holds its own models: about 4 GiB of RAM and 5 GiB of GPU memory;
+        args.workers = max(1, min(8, cores - 1, int(ram // 4.5), int(gpu // 5)))     # one core stays free to prepare pages
     i, n = args.shard; sink = Sink(args.output_dataset, args.private, f"data/shard-{i:05d}-of-{n:05d}")
-    log(f"fugu-ocr {READER} reader; shard {i}/{n}; {args.procs} reader process(es) on {cores} cores; {len(sink.done)} parts already done")
-    t0 = time.time(); pages = docs = errors = 0; k = 0; chunk = []
-    src = pieces(args)
+    log(f"fugu-ocr {READER} reader; shard {i}/{n}; {cores} cores, {ram:.0f} GiB RAM" + (f", {gpu:.0f} GiB GPU, {args.workers} workers" if gpu else f", {args.procs} reader process(es)")
+        + f"; {len(sink.done)} parts already done")
+    # Three stages that overlap, so the reader never waits: a thread fetches and prepares the next chunk, the main
+    # thread reads the current one, and a second thread uploads the one before.
+    t0 = time.time(); pages = docs = errors = 0
     with tempfile.TemporaryDirectory() as tmp:
-        def flush(chunk, k):
-            nonlocal pages, docs, errors
-            name = f"part-{k:05d}.parquet"
-            if name in sink.done: log(f"{name}: already there, skipped"); return
-            rows = read_chunk(chunk, args, Path(tmp, f"c{k}"))
-            sink.put(name, rows, args.output_column)
+        ready = queue.Queue(maxsize=1)
+
+        def produce():
+            try:
+                chunk, k = [], 0
+                def hand_over(chunk, k):
+                    name, work = f"part-{k:05d}.parquet", Path(tmp, f"c{k}")
+                    ready.put((name, chunk, work, None if name in sink.done else prepare(chunk, work)))
+                for m, piece in enumerate(pieces(args)):
+                    if args.max_samples is not None and m >= args.max_samples: break
+                    chunk.append(piece)
+                    if len(chunk) == args.chunk_size: hand_over(chunk, k); chunk, k = [], k + 1
+                if chunk: hand_over(chunk, k)
+                ready.put(None)
+            except BaseException as e:
+                ready.put(e)
+
+        def upload(name, rows, line):
+            sink.put(name, rows, args.output_column); log(line)
+
+        threading.Thread(target=produce, daemon=True).start()
+        uploads = concurrent.futures.ThreadPoolExecutor(max_workers=1); pending = []
+        while (item := ready.get()) is not None:
+            if isinstance(item, BaseException): raise item
+            name, chunk, work, names = item
+            if names is None: log(f"{name}: already there, skipped"); continue
+            rows = read_chunk(chunk, names, args, work); shutil.rmtree(work, ignore_errors=True)
             pages += sum(1 for r in rows if not r["error"]); errors += sum(1 for r in rows if r["error"]); docs += len(chunk)
-            el = time.time() - t0; log(f"{name}: {len(chunk)} inputs, {len(rows)} rows; total {pages} pages in {el:.0f} s ({pages / max(el, 1e-9):.2f} pages/s), {errors} errors")
-        for m, piece in enumerate(src):
-            if args.max_samples is not None and m >= args.max_samples: break
-            chunk.append(piece)
-            if len(chunk) == args.chunk_size: flush(chunk, k); k += 1; chunk = []
-        if chunk: flush(chunk, k)
+            el = time.time() - t0
+            pending.append(uploads.submit(upload, name, rows, f"{name}: {len(chunk)} inputs, {len(rows)} rows; total {pages} pages in {el:.0f} s ({pages / max(el, 1e-9):.2f} pages/s), {errors} errors"))
+        for f in pending: f.result()                            # an upload that failed fails the job, so a re-run redoes that part
     log(f"done: {docs} inputs, {pages} pages, {errors} errors, {time.time() - t0:.0f} s")
 
 
