@@ -106,6 +106,28 @@ can put a figure in the wrong field on tables with empty or merged cells; check 
 | Figures returned exactly, company report pages | 96.6% | 98.2% |
 | Weights to download | About 4 MB | About 150 MB |
 
+### The small reader on a CPU, against RapidOCR (PaddleOCR)
+
+RapidOCR runs PaddleOCR's models on ONNX Runtime, the usual fast choice for OCR on a CPU. We read 611 pages of company
+reports not used in development (91 documents, 31,986 numbers) with each, giving every reader the same page picture and
+4 CPU threads and timing the reading only. Measured on 3 December 2026 with fugu-ocr 0.1.0 and RapidOCR 3.10.0.
+
+| Reader | Numbers returned exactly | Words found | Time a page, Apple M1 Pro | Time a page, cloud CPU |
+|---|---|---|---|---|
+| **Fugu OCR, small reader** | **96.7%** | **98.8%** | **0.50 s** | **0.63 s** |
+| PP-OCRv6 small (RapidOCR's default) | 96.2% | 96.0% | 3.02 s | 2.95 s |
+| PP-OCRv6 tiny | 94.3% | 96.0% | 0.84 s | 1.01 s |
+| PP-OCRv5 mobile | 94.1% | 95.1% | | 2.62 s |
+| PP-OCRv5 mobile, English | 95.0% | 94.9% | 2.22 s | 2.26 s |
+| PP-OCRv4 mobile, English | 93.5% | 91.2% | | 2.70 s |
+
+- As accurate on numbers as PP-OCRv6 small (+0.5 points, within the margin of error) at about a fifth of its time, and
+  ahead of every faster or older setting by 1.7 to 3.2 points (95% intervals over documents exclude zero).
+- A number counts only if its sign, brackets and decimal point are all right. Mac times are from 20 of the pages, cloud
+  times from all 611.
+- These are clean renders of digital PDFs, not scans, and the pages were picked as ones our full reader reads well, which
+  leans slightly our way. RapidOCR ran with its own settings apart from the choice of model.
+
 ## Run it your way
 
 | | Command | Good for |
