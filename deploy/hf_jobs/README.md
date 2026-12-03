@@ -5,20 +5,28 @@ done. You pay by the minute; there is no service to keep running. Two scripts, t
 
 | Script | Reader | Machine (default) | Pages a second per job | A million pages |
 |---|---|---|---|---|
-| [`fugu-ocr.py`](fugu-ocr.py) | Full reader: scans, and wherever every figure matters | `a10g-small` GPU, $1.00 an hour | 5.9 | about $47 |
-| [`fugu-ocr-cpu.py`](fugu-ocr-cpu.py) | Small reader, no PyTorch: clean, born-digital pages | `cpu-upgrade`, 8 cores, $0.03 an hour | 4.7 to 6.9 | about $1.20 to $1.80 |
+| [`fugu-ocr.py`](fugu-ocr.py) | Full reader: scans, and wherever every figure matters | `l4x1`: L4 GPU, 8 cores, $0.80 an hour | 6.1 | about $36 |
+| [`fugu-ocr-cpu.py`](fugu-ocr-cpu.py) | Small reader, no PyTorch: clean, born-digital pages | `cpu-upgrade`: 8 cores, $0.03 an hour | 2 to 3 on reports, laws and papers; 5 to 6.5 on manuals | about $3 to $4 on reports; $1.30 to $1.70 on light pages |
 
 Measured on Hugging Face Jobs on 3 December 2026: the 4,999 page images of DocLayNet v1.2's test split
-(`docling-project/DocLayNet-v1.2`, about 1,000 pixels a side), 0 errors on every run. GPU: one job, the steady rate between
-output parts. CPU: six jobs side by side (`--shard i/6`), whole run including start-up; two of the six ran at 1.8 to 1.9
-pages a second, cause not yet known (each part's log line now gives its fetch, read and upload times).
-`--flavor a10g-large` (12 cores, $1.50 an hour) reads 7.6 pages a second: faster, but about $55 a million pages.
+(`docling-project/DocLayNet-v1.2`, about 1,000 pixels a side), 0 errors on every run. The small reader's time grows with the
+text on a page; the dataset's files hold one kind of document each, which is how the spread showed. Other GPU machines, on
+the same 3,000 pages:
+
+| `--flavor` | Cores | Price | Pages a second | A million pages |
+|---|---|---|---|---|
+| `l4x1` (default) | 8 | $0.80 an hour | 6.1 | about $36 |
+| `a10g-small` | 4 | $1.00 an hour | 5.6 | about $50 |
+| `a10g-large` | 12 | $1.50 an hour | 7.9 | about $53, the fastest |
+
+Each output part's log line gives its fetch, wait, read and upload times; on every run above the reader never waited for
+pages after the first part.
 
 Hugging Face Jobs needs pay-as-you-go credit on your account and the `hf` CLI (1.32 or later reads the machine and token
 from the script itself). A smoke test on the demo dataset the other OCR recipes use:
 
 ```bash
-hf jobs uv run --flavor a10g-small --secrets HF_TOKEN \
+hf jobs uv run --flavor l4x1 --secrets HF_TOKEN \
     https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py \
     uv-scripts/ocr-demo <your-name>/fugu-ocr-demo --max-samples 20
 ```
@@ -35,18 +43,18 @@ already written, so a stopped job can be restarted.
 **A million pages:** start N jobs side by side, each with `--shard i/N`; Hugging Face has no built-in way to spread one
 job over machines. Each job streams only its own files of the dataset (with fewer files than jobs it falls back to every
 N-th row and says so). Jobs bill by the minute and each pays about a minute of start-up, so give every job at least
-20 to 30 minutes of work. On GPUs, 20 jobs read a million pages in about 2.5 hours for about $47:
+20 to 30 minutes of work. On GPUs, 20 jobs read a million pages in about 2.5 hours for about $36:
 
 ```bash
 for i in $(seq 0 19); do
-  hf jobs uv run --detach --flavor a10g-small --secrets HF_TOKEN --timeout 4h \
+  hf jobs uv run --detach --flavor l4x1 --secrets HF_TOKEN --timeout 4h \
       https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py \
       <input-dataset> <your-name>/<output-dataset> --shard $i/20
 done
 ```
 
-On CPUs, 100 jobs (`--shard $i/100`, `fugu-ocr-cpu.py`, `--flavor cpu-upgrade`) read a million clean pages in about half
-an hour for under $2.
+On CPUs, 100 jobs (`--shard $i/100`, `fugu-ocr-cpu.py`, `--flavor cpu-upgrade`) read a million clean report pages in about
+an hour for about $3 to $4.
 
 Each job spends about a minute starting: installing, then the weights and models. The GPU script sizes its reader workers
 to the machine's memory and GPU memory, and the CPU script runs one reader per two of the container's cores.

@@ -16,7 +16,7 @@
 """
 OCR page images or PDFs with Fugu OCR (https://github.com/fugu-ai/fugu-ocr) on Hugging Face Jobs.
 
-This file is the CPU recipe: the small reader, no PyTorch (clean, born-digital pages; about 0.5 s a page per core).
+This file is the CPU recipe: the small reader, no PyTorch (clean, born-digital pages; about 2-6 pages a second on 8 cores).
 fugu-ocr.py is the same script for GPUs: the full reader, for scans and wherever every figure matters.
 
   hf jobs uv run https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr-cpu.py <input> <output-dataset>

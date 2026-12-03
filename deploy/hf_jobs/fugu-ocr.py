@@ -9,15 +9,15 @@
 # ]
 #
 # [tool.hf-jobs]
-# flavor = "a10g-small"
+# flavor = "l4x1"
 # timeout = "4h"
 # secrets = ["HF_TOKEN"]
 # ///
 """
 OCR page images or PDFs with Fugu OCR (https://github.com/fugu-ai/fugu-ocr) on Hugging Face Jobs.
 
-This file is the GPU recipe: the full reader (about 9-11 pages a second on an A10G). fugu-ocr-cpu.py is the
-same script for CPU machines: the small reader, no PyTorch, about 0.5 s a page per core.
+This file is the GPU recipe: the full reader (about 6 pages a second on an L4, l4x1). fugu-ocr-cpu.py is the
+same script for CPU machines: the small reader, no PyTorch, about 2-6 pages a second on 8 cores.
 
   hf jobs uv run https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py <input> <output-dataset>
 
