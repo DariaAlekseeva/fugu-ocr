@@ -14,7 +14,7 @@ WEIGHTS = RELEASE["weights"]  # {"weights/<file>": {"sha256", "size"}}
 HF_REPO = "fugu-ai/fugu-ocr"
 # PLACEHOLDER until the weights are uploaded: replace "main" by the commit hash of the upload, so that a given version
 # of this package always fetches the same files. The sha256 check below holds either way.
-HF_REVISION = "main"
+HF_REVISION = "b66a74a71a91ab3361e4b55984bd5544258f335b"      # the release commit on huggingface.co/fugu-ai/fugu-ocr; the sha256 of every file is checked as well
 
 SMALL_READER = ("weights/tinyfinder_v1.onnx", "weights/striprec_ht16_p2f_masked_fbn.masked.onnx")  # all it needs on a CPU
 SMALL_READER_TORCH = ("weights/tinyfinder_v1.pt", "weights/striprec_ht16_p2f_masked_fbn.pt")  # on a GPU, or --cpu-engine torch
