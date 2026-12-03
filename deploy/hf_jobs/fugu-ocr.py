@@ -23,7 +23,9 @@ same script for CPU machines: the small reader, no PyTorch, about 2-6 pages a se
 
 <input> is one of
   - a Hub dataset of page images (column --image-column, default "image"), as the other OCR recipes take;
-  - a Hub dataset repo holding PDF files (--pdfs): each PDF is read whole, one output row per page;
+  - a Hub dataset repo holding PDF files (--pdfs): each PDF is read whole, one output row per page. A page's own text is
+    taken where a spot check against the picture agrees; its pictures, and pages without usable text, are OCR'd
+    (each line's "source" in fugu_ocr says "pdf" or "pixels"). --ocr-only reads every page from its picture;
   - a local folder of images or PDFs (when running with `uv run` on your own machine).
 <output-dataset> is a Hub dataset repo (created if missing), or a local folder.
 
@@ -160,7 +162,7 @@ def read_chunk(chunk, names, args, work):
     files = [work / f"{j:06d}.pdf" for j, v in names.items() if isinstance(v, str)]
     procs = max(1, min(args.procs, len(files))) if files else 0
     exe = str(Path(sys.executable).with_name("fugu-ocr"))
-    flags = ["--reader", READER] + (["--threads", str(args.threads)] if args.threads else []) + (["--workers", str(args.workers)] if args.workers else [])
+    flags = ["--reader", READER] + ([] if args.ocr_only else ["--text-layer=fast"]) + (["--threads", str(args.threads)] if args.threads else []) + (["--workers", str(args.workers)] if args.workers else [])
     running = []
     for p in range(procs):                                   # several reader processes on a CPU; one on a GPU (it has its own workers)
         lst = work / f"list{p}.txt"; lst.write_text("".join(f"{f}\n" for f in files[p::procs]))
@@ -222,6 +224,8 @@ def main(argv=None):
     ap.add_argument("--max-samples", type=int, default=None, help="stop after this many images or PDFs (a smoke test)")
     ap.add_argument("--shard", type=shard_arg, default=(0, 1), metavar="i/N", help="this job's share when N jobs run side by side (default 0/1)")
     ap.add_argument("--chunk-size", type=int, default=None, help="images or PDFs per output part (default: 1000 on a GPU, 200 on a CPU, so fetching overlaps reading)")
+    ap.add_argument("--ocr-only", action="store_true", help="read every page from its picture; by default a PDF page's own text is taken "
+                    "where a spot check against the picture agrees, and only its pictures and the pages without usable text are OCR'd")
     ap.add_argument("--charts", action="store_true", help="also read charts drawn in the PDFs (beta; PDF input only)")
     ap.add_argument("--procs", type=int, default=None, help="reader processes (default: 1 on a GPU, one per 2 cores on a CPU)")
     ap.add_argument("--threads", type=int, default=None, help="threads per reader process (default: 2 on a CPU)")

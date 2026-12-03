@@ -34,6 +34,11 @@ hf jobs uv run --flavor l4x1 --secrets HF_TOKEN \
 **Input:** a Hub dataset of page images (`--image-column`, default `image`), a Hub dataset repo of PDF files (`--pdfs`;
 each PDF is read whole), or, on your own machine with `uv run`, a local folder of images or PDFs.
 
+**PDFs are read page by page as they need:** a page's own text is taken where a spot check against its picture agrees,
+and only its pictures (and pages without usable text, such as scans) are OCR'd. Each line's `source` in `fugu_ocr` says
+`pdf` or `pixels`. `--ocr-only` reads every page from its picture. The speeds above are for page images, all OCR; digital
+PDFs go faster.
+
 **Output:** parquet parts under `data/` in the output dataset, one row per page: `id`, `page`, `markdown` (the text; rename
 with `--output-column`), `fugu_ocr` (the page's full record as JSON: lines with boxes in PDF points, confidences, table
 rows; with `--charts`, the values of charts drawn in PDFs, beta) and `error`. Load it with
