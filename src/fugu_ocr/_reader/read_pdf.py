@@ -287,11 +287,11 @@ def table_columns(rows, ls, texts):
             else: text.append([x0(i), x1(i)])
             where[i] = text[-1]
         columns = sorted(fig + text, key=lambda c: (c[0] + c[1]) / 2); lead = int(any(rows[g][0] is None for g in block) and any(columns[0] is c for c in fig))
-        place = {id(c): n + lead for n, c in enumerate(columns)}; n = len(columns) + lead
+        place = {id(c): n + lead for n, c in enumerate(columns)}; n = max(len(columns) + lead, 1)
         for g in block:
             real = [i for i in rows[g] if i is not None]; plain = [i for i in real if i not in sign]; f = {i: place[id(where[i])] for i in plain}
             for i in real:
-                if i in sign: f[i] = f[min(plain, key=lambda j: max(x0(j) - x1(i), x0(i) - x1(j)))] if plain else min(place.values())
+                if i in sign: f[i] = f[min(plain, key=lambda j: max(x0(j) - x1(i), x0(i) - x1(j)))] if plain else min(place.values(), default=0)
             out[g] = {i: (f[i], n, tuple(place[id(c)] for c in span[i])) if i in span else (f[i], n) for i in real}
     return out
 def rows_text(order, row, col, text, columns=False):
