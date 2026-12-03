@@ -19,15 +19,15 @@ OCR page images or PDFs with Fugu OCR (https://github.com/fugu-ai/fugu-ocr) on H
 This file is the GPU recipe: the full reader (about 6 pages a second on an L4, l4x1). fugu-ocr-cpu.py is the
 same script for CPU machines: the small reader, no PyTorch, about 2-6 pages a second on 8 cores.
 
-  hf jobs uv run https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py <input> <output-dataset>
+  hf jobs uv run https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py INPUT_DATASET OUTPUT_DATASET
 
-<input> is one of
+INPUT_DATASET is one of
   - a Hub dataset of page images (column --image-column, default "image"), as the other OCR recipes take;
   - a Hub dataset repo holding PDF files (--pdfs): each PDF is read whole, one output row per page. A page's own text is
     taken where a spot check against the picture agrees; its pictures, and pages without usable text, are OCR'd
     (each line's "source" in fugu_ocr says "pdf" or "pixels"). --ocr-only reads every page from its picture;
   - a local folder of images or PDFs (when running with `uv run` on your own machine).
-<output-dataset> is a Hub dataset repo (created if missing), or a local folder.
+OUTPUT_DATASET is a Hub dataset repo (created if missing), or a local folder.
 
 Output: `data/shard-<i>-of-<N>/part-<k>.parquet`, rows
   {id, page, markdown, fugu_ocr, error}
@@ -37,12 +37,12 @@ Output: `data/shard-<i>-of-<N>/part-<k>.parquet`, rows
   fugu_ocr  the page's full record as JSON: lines with boxes in PDF points from the top-left corner, confidences,
             table rows, and with --charts the values of charts drawn in the PDF (beta)
   error     empty, or why the page or document could not be read
-`datasets.load_dataset(<output>, data_dir="data")` reads every part. Re-running the same command skips parts that
+`datasets.load_dataset(OUTPUT_DATASET, data_dir="data")` reads every part. Re-running the same command skips parts that
 are already there, so a job that stopped can simply be started again.
 
 Many jobs at once: --shard i/N gives job i (0-based) every N-th piece of the input, so N jobs started side by side
 read the whole input once between them, e.g. in bash:
-  for i in $(seq 0 19); do hf jobs uv run --detach <script> <input> <output> --shard $i/20; done
+  for i in $(seq 0 19); do hf jobs uv run --detach https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/deploy/hf_jobs/fugu-ocr.py INPUT_DATASET OUTPUT_DATASET --shard $i/20; done
 Smoke test first with --max-samples 20.
 """
 import argparse, concurrent.futures, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
