@@ -44,3 +44,29 @@ def test_a_chart_timeout_does_not_fail_the_document(tmp_path):
     done = run(["chart.pdf", "--threads", "1", "--json", "out.jsonl", "--charts"], tmp_path, FUGU_OCR_GPU="none", FUGU_OCR_CHART_SECONDS="0.001")
     record = json.loads((tmp_path / "out.jsonl").read_text())
     assert (done.returncode, record["charts"], "Q1" in record["text"]) == (0, [{"refused": "took too long"}], True), done.stderr
+
+
+# matplotlib, no value axis, numbers printed on the parts without a sign. A stacked column (14.2 4.4 3.2 2.7 2.7 0.9 from
+# nought), a floating bar (6.3) standing on the column's third boundary (21.8), and a bar of 21.8 from nought: that
+# boundary is touched by three edges, the true base by two, so it passes for the base and the parts below it come out
+# negative. The signs cannot be told from the drawing; their printed numbers say they are positive.
+SHARED_EDGE = Path(__file__).parent / "data" / "stacked_shared_edge.pdf"
+# matplotlib: four columns, two parts up from nought and two down, every number printed with its sign; with and without an axis
+DIVERGING = Path(__file__).parent / "data" / "stacked_diverging.pdf"
+DIVERGING_AXIS = Path(__file__).parent / "data" / "stacked_diverging_axis.pdf"
+SIGNED = sorted([3, 2, -2, -1.5, 4.5, 1.5, -1, -2.5, 2.5, 3.5, -3, -1, 5, 1, -1.5, -0.5])
+
+
+def test_stacked_parts_measured_against_their_printed_signs_are_refused_not_given_the_wrong_sign():
+    assert [c.get("refused") for c in charts.read(SHARED_EDGE, [1])[1] if "bars" in c or "base line" in c.get("refused", "")] == [
+        "the stacked bars' signs contradict their printed numbers: the base line is uncertain"]
+
+
+def test_a_diverging_stack_with_signed_numbers_and_no_axis_is_read_with_its_signs():
+    (chart,) = [c for c in charts.read(DIVERGING, [1])[1] if "bars" in c]
+    assert (chart["scale"], sorted(b["value"] for b in chart["bars"]), chart["check"]) == ("printed values", SIGNED, [16, 16])
+
+
+def test_a_diverging_stack_with_an_axis_is_read_with_its_signs():
+    (chart,) = [c for c in charts.read(DIVERGING_AXIS, [1])[1] if "bars" in c]
+    assert ([round(b["value"], 2) for b in sorted(chart["bars"], key=lambda b: b["value"])], chart["check"]) == (SIGNED, [16, 16])

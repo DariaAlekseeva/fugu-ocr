@@ -502,8 +502,8 @@ def read(page, box=None, words_fn=None, rects_fn=None, dual=False, nopie=False, 
     def broken(positions, a=None):      # a tick label that did not fit the axis, lying in the range the marks cover
         a = a or ax; return a and positions and any(min(positions) - 2 <= y <= max(positions) + 2 for y in a["out"])
     def settle(g, pos, m, lab, sizes=False):       # the measured value against the printed one -> (printed text, agrees): within the rounding of the printed digits, or a point and a half of position
-        if lab is None: return None, None
-        return lab["t"], bool(abs(abs(m) - abs(lab["v"]) if sizes else m - lab["v"]) <= max(1.01 * lab["u"], abs(g(pos + 0.75) - g(pos - 0.75))))
+        if lab is None: return None, None       # a stacked part (sizes) is measured by its length, so its size is compared, and its sign too: a number printed without one is positive, and a printed nought agrees either way
+        return lab["t"], bool(abs(abs(m) - abs(lab["v"]) if sizes else m - lab["v"]) <= max(1.01 * lab["u"], abs(g(pos + 0.75) - g(pos - 0.75))) and not (sizes and lab["v"] and (m < 0) != (lab["v"] < 0)))
 
     got = None if thin else read_bars(Rs, Ws, used, low=not side); bar_labels = set()
     if got and ax and sum(within(b["far"]) for b in got[0]) < 0.8 * len(got[0]): got = None        # legend squares, not bars
@@ -537,9 +537,10 @@ def read(page, box=None, words_fn=None, rects_fn=None, dual=False, nopie=False, 
                 elif b["touch"] and (lg or not stacked): m = g(b["far"])
                 else: m = g(b["far"]) - g(b["near"]) + (zero if b["touch"] and cutaxis else 0)
                 if g is not None: printed, ok = settle(g, b["len"] if sizes else b["far"], m, b["lab"], sizes)
+                turned = bool(sizes and b["lab"] and not ok and settle(g, b["len"], math.copysign(m, b["lab"]["v"]), b["lab"], True)[1])       # its size agrees, only its sign does not
                 r = b["r"]
                 res.append({"value": (abs(b["lab"]["v"]) * (1 if m >= 0 else -1) if sizes else b["lab"]["v"]) if src != "ticks" and ok else m, "measured": m, "printed": printed, "agrees": ok, "cut": b["cut"], "colour": r[4],
-                            "at": round(cx(r), 1), "box": [round(x, 1) for x in (flip(r[:4]) if side else r[:4])], "_r": r})
+                            "at": round(cx(r), 1), "box": [round(x, 1) for x in (flip(r[:4]) if side else r[:4])], "_r": r, "_turned": turned})
             return res, cutaxis
         bars_out = None; src = "ticks"
         if f is not None:
@@ -570,13 +571,15 @@ def read(page, box=None, words_fn=None, rects_fn=None, dual=False, nopie=False, 
             if cutaxis: notes.append("value axis does not start at nought")
             if any(b["cut"] for b in B): notes.append("a bar is cut off by the plot area; its true value lies beyond what is shown")
             if src != "ticks" and any(b["lab"] is None for b in B): notes.append("some bars carry no printed number; their values are worked out from the scale of the others")
-            bar_labels = {b["lab_i"] for b in B if b["lab_i"] is not None}; taken = ticks | bar_labels; lo = min(min(b["r"][1] for b in B), base); hi = max(max(b["r"][3] for b in B), base)
+            turned = False; bar_labels = {b["lab_i"] for b in B if b["lab_i"] is not None}; taken = ticks | bar_labels; lo = min(min(b["r"][1] for b in B), base); hi = max(max(b["r"][3] for b in B), base)
             for b in bars_out:      # category text in the bar's own column: under upright bars, left of sideways ones
-                r = b.pop("_r")
+                r = b.pop("_r"); turned = b.pop("_turned") or turned
                 cat = [w for i, w in enumerate(Ws) if i not in taken and r[0] - 2 <= cx(w["box"]) <= r[2] + 2 and (-200 <= w["box"][3] - lo <= 6 if side else -6 <= w["box"][1] - hi <= 40)]
                 b["label"] = " ".join(w["t"] for w in sorted(cat, key=lambda w: (w["box"][1], w["box"][0]))) or None
             ms = [b["measured"] for b in bars_out]; span = (max(ms) - min(ms)) or 1
             if len({round((m - min(ms)) / span, 2) for m in ms}) > (2 if len(ms) >= 8 else 1):       # many bars of only one or two different values are table cells
+                if turned:       # a stacked part the size of its printed number but of the other sign. With no axis a part's sign comes from the base line, the edge most bars touch, and an inner boundary of a stack can win that count (a waterfall's floating bar standing on it)
+                    return {"refused": "the stacked bars' signs contradict their printed numbers: the base line is uncertain"}
                 out["bars"] = sorted(bars_out, key=lambda b: (b["at"], b["box"][1])); out["sideways"] = side; out["scale"] = src
                 if src == "printed only":
                     for b in out["bars"]: b["measured"] = None; b["agrees"] = None

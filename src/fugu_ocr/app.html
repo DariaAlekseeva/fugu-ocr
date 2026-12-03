@@ -262,6 +262,7 @@ const REASONS = [  // the reader's reasons, shorter, for people (the JSON keeps 
   [/^printed numbers disagree with the geometry on (\d+) of (\d+)/, "the printed numbers disagree with the drawing on $1 of $2 marks (a table, or the wrong axis?)"],
   [/^a tick label within the \w+' range does not fit/, "an axis label does not fit the axis (a broken axis?)"],
   [/^the axis labels are set at an angle/, "the axis labels are slanted and there are no tick marks to place them by"],
+  [/^the stacked bars' signs contradict/, "the stacked parts' printed numbers do not match the directions they are drawn in (it is unclear where the bars start)"],
   [/^took too long/, "reading this page's charts took too long (over 5 s)"],
   [/^(error|the chart reader failed)/, "the chart reader failed on it"],
 ];
