@@ -1,101 +1,119 @@
-# Fugu OCR
+<div align="center">
 
-Fugu OCR reads PDFs and scans into text, with a box for every line, and is built for financial documents: statements,
-reports, filings, invoices and receipts. It is small enough to run on your own machine, with or without a GPU.
+<img alt="Fugu OCR. OCR for financial documents: statements, reports, filings, receipts." src="docs/assets/hero.png" width="100%">
 
-```console
-$ fugu-ocr demo
---- page 1: 49 lines [text_layer: fast;ink_ok;reader_12/12;order_reading_order] | render 0 ms, read 261 ms ---
-Larkspur & Vane Holdings plc
-Consolidated income statement
-For the year ended 31 December 2025. In thousands of pounds, except per share amounts.
-2025  2024
-Revenue  48,216.4  44,903.7
-Cost of sales  (29,871.0)  (28,140.2)
-Gross profit  18,345.4  16,763.5
-...
-```
+**OCR built for financial documents. Every figure comes back with its place on the page.<br>Small enough to run on a laptop: no GPU, no PyTorch, one command.**
 
-Every line also comes back with its place on the page (`--json`), for example
-`{"text": "(29,871.0)", "conf": 1.0, "box": [394.42, 164.95, 440.0, 176.11]}`, and `--html` writes one file that shows
-each page with those boxes drawn on it.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-1F7A8C?style=flat-square&labelColor=0E1B2A)](pyproject.toml)
+[![No GPU needed](https://img.shields.io/badge/CPU-no%20GPU%20needed-1F7A8C?style=flat-square&labelColor=0E1B2A)](#two-readers)
+[![Install about 90 MB](https://img.shields.io/badge/install-about%2090%20MB-1F7A8C?style=flat-square&labelColor=0E1B2A)](#install-size)
+[![Runs offline](https://img.shields.io/badge/runs-offline-1F7A8C?style=flat-square&labelColor=0E1B2A)](#offline-and-privacy)
+[![Free to self-host in your company](https://img.shields.io/badge/licence-free%20to%20self--host-E0A100?style=flat-square&labelColor=0E1B2A)](#licence)
 
-Accuracy numbers, what it reads and what it does not: see the [model card on Hugging Face](https://huggingface.co/fugu-ai/fugu-ocr).
+**[Model card and accuracy](https://huggingface.co/fugu-ai/fugu-ocr) · [Weights](https://huggingface.co/fugu-ai/fugu-ocr/tree/main/weights) · [API description](src/fugu_ocr/openapi.yaml) · [Agent skill](skills/fugu-ocr/SKILL.md)**
 
-## Try it
+[Quickstart](#quickstart) · [What you get](#what-you-get) · [Two readers](#two-readers) · [Run it your way](#run-it-your-way) · [Limits](#what-it-does-not-do) · [Licence](#licence)
 
-You need [uv](https://docs.astral.sh/uv/) and nothing else. First the demo: it reads a sample statement that comes with
-the package (an invented company), prints the text and opens the page with its boxes in your browser.
+<code>uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo</code>
+
+<br><br>
+
+<img alt="A scanned income statement with a box around every piece of text that was read from the picture, beside the command's output: each table row on one line, and the JSON record of one figure with its box." src="docs/assets/showcase.png" width="100%">
+
+<sub>Real OCR output on <a href="docs/assets/scan.pdf">an image-only scan</a> of a sample statement (an invented company; the file holds no text). First run, measured in a clean Linux container: about 90 MB downloaded, a result in 4 to 6 seconds.</sub>
+
+</div>
+
+<br>
+
+## Why Fugu OCR
+
+Most OCR hands you a wall of text. For a statement or a filing that is not enough: you need the figure, the label it
+belongs to, and a way to check where on the page it came from.
+
+- **Figures you can trace.** Every line comes back with its box in PDF points, and `--html` draws those boxes on the
+  page so a person can check a number in seconds.
+- **Rows stay together.** A table row's label and its figures come out on one line, not as a column of labels followed
+  by a column of numbers.
+- **Runs where your documents are.** On your own machine, offline, with nothing sent anywhere. The quick path needs no
+  GPU and no PyTorch.
+- **Exact on numbers.** On 611 pages of company reports it had not seen, the full reader returned 98.2% of figures
+  exactly (sign, brackets and decimal point included) and the small reader 96.6%. How that was measured, and the public
+  benchmark scores, are on the [model card](https://huggingface.co/fugu-ai/fugu-ocr).
+
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/) and nothing else.
 
 ```bash
+# 1. See it work: reads a sample statement and opens the page with its boxes in your browser
 uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo
-```
 
-Then your own PDF:
+# 1b. The same statement as a scan (a picture, no text inside): this one is read by OCR
+curl -LO https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/scan.pdf
+uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr scan.pdf --html scan.html
 
-```bash
+# 2. Your own PDF
 uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr statement.pdf --html statement.html
+
+# 3. Keep it
+uv tool install git+https://github.com/fugu-ai/fugu-ocr     # then the command is just: fugu-ocr
 ```
 
-That first command installs a small package: about 90 MB of downloads, no PyTorch, and 4 MB of weights. It runs the
-**quick path**: the small reader on the CPU, plus `--text-layer=fast`. On a page that carries its own text it takes that
-text after a spot check; every other page is read from the picture.
+That installs a small package and 4 MB of weights, and runs the **quick path**: a small reader on the CPU. Where a PDF
+carries its own text (the demo's sample does), it takes that text after a spot check; every other page is read from the
+picture, as in the scan above. The output says which, page by page.
 
-The **full reader**, for scans and whenever the figures matter, is one extra away:
+For scans, photographs, and whenever every figure matters, add the **full reader**:
 
 ```bash
 uvx --from 'git+https://github.com/fugu-ai/fugu-ocr[full]' fugu-ocr statement.pdf --html statement.html
 ```
 
-With the extra installed, `fugu-ocr` uses the full reader when the machine has a GPU (CUDA or Apple) and the quick path
-when it does not, and says which in one line. You can always choose yourself: `fugu-ocr quick file.pdf`, `--reader full`,
-`--reader small`, `--device cpu`. Install for good with `uv tool install git+https://github.com/fugu-ai/fugu-ocr` (add
-`[full]` as above for the full reader); then the command is just `fugu-ocr`.
+With the extra installed, `fugu-ocr` uses the full reader when the machine has a GPU and the quick path when it does
+not, and says which in one line. You can always choose: `fugu-ocr quick file.pdf`, `--reader full`, `--reader small`,
+`--device cpu`. `fugu-ocr --help` lists the common options and `fugu-ocr --reader-help` all of them.
 
-Output: the text on standard output; `--json out.jsonl` for one record per page (its `path` field says which way a page
-was read); `--html out.html` for the visual check; `--format markdown` for headings, paragraphs and tables as Markdown
-(full reader only). `fugu-ocr --help` lists the common options and `fugu-ocr --reader-help` all of them.
+## What you get
 
-Plain text keeps a table row's label and figures on one line and does not align the columns. `--table-columns` gives
-tab-separated columns (it can misplace a figure on tables with empty or merged cells), and `--format markdown` (full
-reader) gives real tables.
+| You ask for | You get |
+|---|---|
+| nothing extra | The text, in reading order, with table rows on one line each |
+| `--json out.jsonl` | One record per page: `text`, and `lines` with text, confidence and box; `path` says whether a page's text came from the PDF or from the picture |
+| `--html out.html` | One self-contained file: each page with its boxes drawn on it, the text beside it, linked both ways on hover |
+| `--format markdown` | Headings, paragraphs and real tables as Markdown (full reader) |
+| `--table-columns` | Tab-separated columns, for pasting into a spreadsheet |
+
+Plain text keeps a row's label and figures together and does not align the columns. `--table-columns` aligns them and
+can put a figure in the wrong field on tables with empty or merged cells; check those against the `--html` view.
 
 ## Two readers
 
 | | Small reader (`quick`, or `--reader small`) | Full reader (`--reader full`) |
 |---|---|---|
 | Use it for | Clean, born-digital pages | Scans, and any page where the figures matter |
-| Install | The base package | The `[full]` extra, which adds PyTorch |
+| Install | The base package, about 90 MB | The `[full]` extra, which adds PyTorch |
 | Hardware | One CPU thread is enough | A GPU. On a CPU it takes about 11 s a page |
-| Speed | Under 1 s a page on one CPU thread on clean report pages; about 0.3 s with `--text-layer=fast` on PDFs that carry their own text | About 9 pages a second on an A10G with 4 worker processes; 11 as a long-running compiled service |
-| Numbers | About 1.5 points less exact than the full reader | The more exact one |
-| Weights to download | About 4 MB | About 150 MB (about 215 MB with the earlier weights the release also holds) |
+| Speed | Under 1 s a page on one CPU thread; about 0.3 s on PDFs that carry their own text | About 9 pages a second on an A10G; 11 as a long-running service |
+| Figures returned exactly, company report pages | 96.6% | 98.2% |
+| Weights to download | About 4 MB | About 150 MB |
 
-`--text-layer=fast` is used only by the quick path or when you ask for it, and the output says per page which path was taken.
+## Run it your way
 
-## Offline and privacy
+| | Command | Good for |
+|---|---|---|
+| Command line | `fugu-ocr statement.pdf` | Trying it, scripts, batch jobs |
+| Python | `from fugu_ocr import read` | Calling it from your own code |
+| Local HTTP service | `fugu-ocr serve` | Many documents; models stay loaded |
+| Docker | `docker build -t fugu-ocr .` | The same service in a container |
+| Modal | `modal deploy deploy/modal_app.py` | A GPU endpoint in your own Modal account |
+| Hugging Face | [`deploy/hf_endpoint`](deploy/hf_endpoint), [`deploy/hf_space`](deploy/hf_space) | An Inference Endpoint or a demo Space in your account |
+| Coding agents | [`skills/fugu-ocr`](skills/fugu-ocr/SKILL.md) | Letting an agent read PDFs with it |
 
-Fugu OCR runs on your machine and sends nothing anywhere: no telemetry, no calls to a service. The only network use is the
-download of the weights, once. To run air-gapped, fetch everything first with `fugu-ocr weights --reader all` (or copy a
-weights folder over and set `FUGU_OCR_WEIGHTS=<folder>`); after that no network is needed.
+<details>
+<summary><b>Python</b></summary>
 
-The weights go to `~/.cache/fugu-ocr` (set `FUGU_OCR_HOME` to move them) and are checked against their sha256.
-
-## Install size
-
-Measured in a clean `python:3.12-slim` container, first run from this repository with uv:
-
-| | Download | uv cache afterwards | Time |
-|---|---|---|---|
-| Base package, first `fugu-ocr demo` | about 90 MB | about 0.55 GB | 4 to 6 s |
-| `[full]` on Linux (PyTorch's CPU build) | about 330 MB | about 2.3 GB | 14 s |
-| `[full]` with `--no-sources` (PyTorch from PyPI, with the CUDA libraries) | about 3.4 GB | about 11.6 GB | 64 s |
-
-When uv installs the `[full]` extra from this repository on Linux, PyTorch comes from its CPU index. **To use an NVIDIA
-GPU on Linux, add `--no-sources`**: `uv tool install --no-sources 'git+https://github.com/fugu-ai/fugu-ocr[full]'`.
-The Docker GPU image and the Modal app below already use the CUDA build. On macOS there is one build and nothing to choose.
-
-## From Python
+<br>
 
 ```python
 from fugu_ocr import read
@@ -107,7 +125,12 @@ for page in read("statement.pdf"):            # reader="auto" | "quick" | "full"
 
 Each call starts the reader in its own process. For many documents use the service below.
 
-## A local HTTP service
+</details>
+
+<details>
+<summary><b>Local HTTP service and API</b></summary>
+
+<br>
 
 ```bash
 fugu-ocr serve
@@ -124,6 +147,21 @@ GET  /v1/documents/{id}   -> {"id", "status": "queued" | "reading" | "done" | "f
 GET  /healthz, /docs, /openapi.yaml
 Authorization: Bearer <token> on the /v1 calls, when the service was started with FUGU_OCR_TOKEN set
 ```
+
+Each page is the record `fugu-ocr <pdf> --json` writes: `page`, `text`, `lines` (text, confidence, box in PDF points from
+the top-left corner) and, from the full reader, `chars`. The reader and its options are fixed when the service starts
+(`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results are
+kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](src/fugu_ocr/openapi.yaml).
+
+On a CUDA GPU the service compiles the reader when it starts (a minute or two), and its output can then differ slightly
+from the single command's; `fugu-ocr serve --no-compile` gives the same bytes.
+
+</details>
+
+<details>
+<summary><b>Client examples: Python and JavaScript</b></summary>
+
+<br>
 
 Python, standard library only:
 
@@ -157,15 +195,12 @@ async function readPdf(path, base = "http://127.0.0.1:8000", token = process.env
 for (const page of await readPdf("statement.pdf")) console.log(page.page, page.text.slice(0, 60));
 ```
 
-Each page is the record `fugu-ocr <pdf> --json` writes: `page`, `text`, `lines` (text, confidence, box in PDF points from
-the top-left corner) and, from the full reader, `chars`. The reader and its options are fixed when the service starts
-(`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results are
-kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](src/fugu_ocr/openapi.yaml).
+</details>
 
-On a CUDA GPU the service compiles the reader when it starts (a minute or two), and its output can then differ slightly
-from the single command's; `fugu-ocr serve --no-compile` gives the same bytes.
+<details>
+<summary><b>Docker</b></summary>
 
-## Docker
+<br>
 
 ```bash
 docker build -t fugu-ocr .
@@ -184,7 +219,12 @@ The container will not start without `FUGU_OCR_TOKEN`. Each reader process needs
 `--gpu-mem-cap 4` holds each to 4 GiB; a page that needs more then fails with a message that says so.
 `--build-arg BAKE_WEIGHTS=small` (or `full`) puts the weights into the image.
 
-## Modal
+</details>
+
+<details>
+<summary><b>Modal and Hugging Face</b></summary>
+
+<br>
 
 ```bash
 modal secret create fugu-ocr-token FUGU_OCR_TOKEN=<a long random string>
@@ -193,15 +233,46 @@ modal deploy deploy/modal_app.py
 
 One GPU container with the same HTTP API. See the notes at the top of [`deploy/modal_app.py`](deploy/modal_app.py).
 
-## Hugging Face
-
 - [`deploy/hf_endpoint/`](deploy/hf_endpoint): a custom handler for Inference Endpoints. Send `{"inputs": "<PDF as base64>"}`, get the pages back.
 - [`deploy/hf_space/`](deploy/hf_space): a small Gradio demo of the quick path for a CPU Space (base package, no PyTorch).
 
-## Agent skill
+The Modal and Hugging Face files are provided as starting points and have not been run against those services by us yet.
 
-[`skills/fugu-ocr/SKILL.md`](skills/fugu-ocr/SKILL.md) teaches a coding agent to read PDFs with Fugu OCR. Copy the folder
-into the folder where your agent looks for skills.
+</details>
+
+## Offline and privacy
+
+Fugu OCR runs on your machine and sends nothing anywhere: no telemetry, no calls to a service. The only network use is
+the download of the weights, once, each file checked against its sha256. To run air-gapped, fetch everything first with
+`fugu-ocr weights --reader all`, or copy a weights folder over and set `FUGU_OCR_WEIGHTS=<folder>`.
+
+## What it does not do
+
+Better to know now than after an afternoon:
+
+- **Handwriting** is not read.
+- **Scripts:** printed Latin, Cyrillic, Japanese and Korean. Not Arabic, Hebrew, Chinese or Indic scripts.
+- **Columns in plain text are not aligned**, and on charts the tick labels of an axis can be paired like a table row.
+- **Crooked scans:** table rows are joined up to a tilt of about a third of a degree. Beyond that the figures are still
+  read, but labels and amounts can come out on separate lines.
+- **The small reader does not turn sideways or upside-down scans**; the full reader does.
+- **Windows** is untested. Linux and macOS.
+
+The full list, with numbers, is on the [model card](https://huggingface.co/fugu-ai/fugu-ocr).
+
+## Install size
+
+Measured in a clean `python:3.12-slim` container, first run from this repository with uv:
+
+| | Download | uv cache afterwards | Time |
+|---|---|---|---|
+| Base package, first `fugu-ocr demo` | about 90 MB | about 0.55 GB | 4 to 6 s |
+| `[full]` on Linux (PyTorch's CPU build) | about 330 MB | about 2.3 GB | 14 s |
+| `[full]` with `--no-sources` (PyTorch from PyPI, with the CUDA libraries) | about 3.4 GB | about 11.6 GB | 64 s |
+
+When uv installs the `[full]` extra from this repository on Linux, PyTorch comes from its CPU index. **To use an NVIDIA
+GPU on Linux, add `--no-sources`**: `uv tool install --no-sources 'git+https://github.com/fugu-ai/fugu-ocr[full]'`.
+The Docker GPU image and the Modal app below already use the CUDA build. On macOS there is one build and nothing to choose.
 
 ## Licence
 
