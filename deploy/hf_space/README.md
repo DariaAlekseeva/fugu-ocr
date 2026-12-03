@@ -25,6 +25,8 @@ exact figures, runs on a GPU.
 
 Files are processed for one request only and are not stored.
 
+The examples are real public documents; their sources and licences are listed in [examples/SOURCES.md](examples/SOURCES.md).
+
 - Code and instructions: https://github.com/fugu-ai/fugu-ocr
 - Model card: https://huggingface.co/fugu-ai/fugu-ocr
 - Install: `pip install fugu-ocr`

@@ -13,7 +13,13 @@ from fugu_ocr.server import picture_to_pdf
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
-EXAMPLES = ["scan.pdf", "statement.pdf", "bar_chart.pdf"]
+EXAMPLES = {  # real public documents: sources and licences in examples/SOURCES.md
+    "nvidia_10q_q1fy2027_statements.pdf": "NVIDIA 10-Q: income statement, balance sheet, cash flows",
+    "fed_financial_stability_report_2026_charts.pdf": "Federal Reserve report: three charts read as numbers",
+    "fed_household_survey_2025_charts.pdf": "Federal Reserve survey: charts with printed values",
+    "fed_h41_1969_scanned_balance_sheet.pdf": "1969 typewritten Federal Reserve balance sheet (scan)",
+    "receipt_photo_poland_2020.jpg": "Photo of a supermarket receipt",
+}
 SHIPPED = {hashlib.sha256((HERE / "examples" / f).read_bytes()).digest() for f in EXAMPLES}  # Gradio's copies stay
 MAX_PAGES, MAX_MB = 5, 20
 
@@ -33,6 +39,7 @@ CLI = [sys.executable, "-c", "import sys; from fugu_ocr.cli import main; sys.exi
 MODES = ["Auto", "OCR only"]  # Auto = fugu-ocr quick: the small reader, and the PDF's own text where it checks out
 PDF_TEXT, PIXELS, CHART, REFUSED = "#1F7A8C", "#E07A1F", "#0E1B2A", "#C0392B"
 WIDTH = 1400  # page pictures are drawn this wide at most, in pixels
+THUMB = 110   # and the small pictures of the pages, before reading
 
 subprocess.run(CLI + ["weights", "--reader", "small"], capture_output=True)  # fetch the weights once, at start
 
@@ -84,7 +91,7 @@ def draw_page(picture, record, scale):
         box = [v * scale for v in line["box"]]
         draw.rectangle(box, outline=colour, fill=colour + "22", width=width)
     font = ImageFont.load_default(size=max(14, picture.width // 60))
-    for chart in record.get("charts", []):
+    for chart in shown(record.get("charts", [])):
         box = [v * scale for v in chart["region"]]
         if "refused" in chart:
             colour, tag = REFUSED, "chart found, not read"
@@ -99,6 +106,14 @@ def draw_page(picture, record, scale):
     return Image.alpha_composite(page, layer).convert("RGB")
 
 
+# Refusals that mean "nothing measurable here": mostly table shading and frames, not charts. Counted, not drawn.
+NOTHING_TO_READ = ("no bars, lines or pie found", "bars or lines found, but no value axis and no printed values to fit")
+
+
+def shown(charts):
+    return [c for c in charts if c.get("refused") not in NOTHING_TO_READ]
+
+
 def number(v):
     return "" if v is None else f"{v:,.6g}" if isinstance(v, (int, float)) else str(v)
 
@@ -107,7 +122,10 @@ def chart_table(record):
     """Rows for the Charts tab and the notes, in words."""
     rows, notes = [], []
     tick = {True: "✓", False: "✗", None: "–"}
-    for n, chart in enumerate(record.get("charts", []), 1):
+    looked = len(record.get("charts", [])) - len(shown(record.get("charts", [])))
+    if looked:
+        notes.append(f"{looked} other drawn region(s) were looked at: no chart with an axis or printed values to read (often table shading).")
+    for n, chart in enumerate(shown(record.get("charts", [])), 1):
         if "refused" in chart:
             notes.append(f"Chart {n}: found but not read: {chart['refused']}.")
             continue
@@ -121,8 +139,10 @@ def chart_table(record):
         for k, part in enumerate(chart.get("pie", []), 1):
             rows.append([n, part.get("label") or f"part {k}", f"{part['share']:.1%}", part.get("printed") or "",
                          f"{part['share']:.1%}", tick[part.get("agrees")]])
-        agree, of = chart.get("check", [0, 0])
-        notes.append(f"Chart {n} ({chart['kind']}): printed and measured values agree on {agree} of {of} marks."
+        check = chart.get("check")  # None: no printed values to check, the values are read against the axis
+        notes.append(f"Chart {n} ({chart['kind']}): "
+                     + (f"printed and measured values agree on {check[0]} of {check[1]} marks." if check
+                        else "read against its value axis; no printed values to check them against.")
                      + "".join(f" {note[0].upper()}{note[1:]}." for note in chart.get("notes", [])))
     if not record.get("charts"):
         notes.append("No chart found on this page. Charts are read from the PDF's own drawing (vector charts); "
@@ -194,6 +214,43 @@ def read_document(upload, mode, kept, progress=gr.Progress()):
     return (pages, kept, summary, slider, *show(pages, 1))
 
 
+def read_example(upload, mode, progress=gr.Progress()):
+    return read_document(upload, mode, None, progress)
+
+
+def preview(upload):
+    """The chosen file before reading: its first page large, and small pictures of the pages that will be read."""
+    cleared = ([], gr.Slider(visible=False), "", None, [], "")  # pages, slider, text, JSON, chart rows, notes
+    if not upload:
+        return "", "", "", *cleared
+    try:
+        data = Path(upload).read_bytes()
+        if data.startswith(b"%PDF"):
+            doc = pdfium.PdfDocument(data)
+            total, first = len(doc), doc[0]
+            big = first.render(scale=min(2.0, WIDTH / first.get_width())).to_pil()
+            thumbs = [doc[i].render(scale=THUMB / doc[i].get_width()).to_pil() for i in range(min(total, MAX_PAGES))]
+            doc.close()
+        else:
+            big, total = Image.open(io.BytesIO(data)).convert("RGB"), 1
+            thumbs = [big.copy()]
+            thumbs[0].thumbnail((THUMB, THUMB * 4))
+    except Exception:  # not a file we can show (or already gone): the Read button says why
+        return gr.skip(), gr.skip(), gr.skip(), *[gr.skip()] * len(cleared)
+    count = (f"{total} pages; the first {MAX_PAGES} will be read" if total > MAX_PAGES
+             else f"{total} page{'s' * (total != 1)}")
+    strip = "".join(f'<img data-page="{n}" title="Page {n}" alt="Page {n}" src="{as_data_url(t)}">'
+                    for n, t in enumerate(thumbs, 1))
+    return (as_html(big, "The first page, not read yet"), f'<div class="thumbs">{strip}<span>{count}</span></div>',
+            "Preview: press **Read**.", *cleared)
+
+
+def pick(pages, evt: gr.EventData):
+    """A click on a page's small picture selects that page, once the document has been read."""
+    n = getattr(evt, "page", None)
+    return gr.Slider(value=n) if pages and n and n <= len(pages) else gr.skip()
+
+
 def show(pages, n):
     if not pages:
         return "", "", None, [], ""
@@ -202,11 +259,15 @@ def show(pages, n):
     return as_html(picture), record["text"], record, rows, notes
 
 
-def as_html(picture):
-    """The page picture inline, so that no output file is written for it."""
+def as_data_url(picture):
+    """A picture inline, so that no output file is written for it."""
     out = io.BytesIO()
     picture.save(out, "JPEG", quality=90)
-    return f'<img class="page" alt="The page with a box around each line read" src="data:image/jpeg;base64,{base64.b64encode(out.getvalue()).decode()}">'
+    return f"data:image/jpeg;base64,{base64.b64encode(out.getvalue()).decode()}"
+
+
+def as_html(picture, alt="The page with a box around each line read"):
+    return f'<img class="page" alt="{alt}" src="{as_data_url(picture)}">'
 
 
 THEME = gr.themes.Soft(
@@ -225,7 +286,14 @@ CSS = """
 .page {width: 100%; height: auto; border: 1px solid var(--border-color-primary); border-radius: 8px}
 .legend span {display: inline-block; margin-right: 18px; white-space: nowrap}
 .legend i {display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; border-radius: 2px}
+.thumbs {display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end}
+.thumbs img {width: 72px; height: auto; border: 1px solid var(--border-color-primary); border-radius: 4px; cursor: pointer}
+.thumbs span {color: var(--body-text-color-subdued); font-size: 0.9em}
 """
+PICK_PAGE = """element.addEventListener('click', (e) => {
+  const img = e.target.closest('img[data-page]');
+  if (img) trigger('click', {page: Number(img.dataset.page)});
+});"""
 HEADER = f"""<div class="banner">
 <h1>Fugu OCR</h1>
 <p>OCR for PDFs and scans, built for financial documents: every figure comes back with its place on the page.</p>
@@ -242,17 +310,15 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
     pages, kept = gr.State([]), gr.State(None)
     gr.HTML(HEADER)
     with gr.Row():
-        with gr.Column(scale=1, min_width=280):
+        with gr.Column(scale=1, min_width=280) as left:
             upload = gr.File(label="PDF, PNG or JPEG", file_types=[".pdf", ".png", ".jpg", ".jpeg"], type="filepath")
             mode = gr.Radio(MODES, value="Auto", label="Mode",
                             info="Auto: the PDF's own text where a spot check agrees with the pixels; OCR for pictures "
                                  "and pages without text. OCR only: every page read from its picture.")
             go = gr.Button("Read", variant="primary")
-            gr.Examples([[str(HERE / "examples" / f), "Auto"] for f in EXAMPLES],
-                        inputs=[upload, mode], label="Examples (invented documents)")
-            gr.Markdown("Charts (beta) are read from PDFs' own drawings.")
         with gr.Column(scale=2):
             summary = gr.Markdown()
+            thumbs = gr.HTML(js_on_load=PICK_PAGE)
             page_no = gr.Slider(1, 2, value=1, step=1, label="Page", visible=False)
             picture = gr.HTML()
             gr.HTML(LEGEND)
@@ -266,7 +332,17 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
                                          interactive=False)
                     notes = gr.Markdown()
     outputs = [picture, text, record, table, notes]
+    with left:  # the examples run as soon as they are clicked, so that Read never meets a file still loading
+        gr.Examples([[str(HERE / "examples" / f), "Auto"] for f in EXAMPLES], inputs=[upload, mode],
+                    outputs=[pages, kept, summary, page_no, *outputs], fn=read_example, run_on_click=True,
+                    cache_examples=False, example_labels=list(EXAMPLES.values()),
+                    label="Examples (real public documents)", api_visibility="private")
+        gr.Markdown("Charts (beta) are read from PDFs' own drawings. The examples' sources and licences are in "
+                    "`examples/SOURCES.md`.")
     go.click(read_document, [upload, mode, kept], [pages, kept, summary, page_no, *outputs], api_visibility="private")
+    upload.change(preview, upload, [picture, thumbs, summary, pages, page_no, text, record, table, notes],
+                  queue=False, show_progress="hidden", api_visibility="private")
+    thumbs.click(pick, pages, page_no, queue=False, show_progress="hidden", api_visibility="private")
     page_no.change(show, [pages, page_no], outputs, api_visibility="private")
 
 if __name__ == "__main__":
