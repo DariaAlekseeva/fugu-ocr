@@ -1,16 +1,16 @@
 <div align="center">
 
-<img alt="Fugu OCR. OCR for financial documents: statements, reports, filings, receipts." src="docs/assets/hero.png" width="100%">
+<img alt="Fugu OCR. OCR for financial documents: statements, reports, filings, receipts." src="https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/hero.png" width="100%">
 
 **OCR built for financial documents. Every figure comes back with its place on the page.<br>Small enough to run on a laptop: no GPU, no PyTorch, one command.**
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-1F7A8C?style=flat-square&labelColor=0E1B2A)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-1F7A8C?style=flat-square&labelColor=0E1B2A)](https://github.com/fugu-ai/fugu-ocr/blob/main/pyproject.toml)
 [![No GPU needed](https://img.shields.io/badge/CPU-no%20GPU%20needed-1F7A8C?style=flat-square&labelColor=0E1B2A)](#two-readers)
 [![Install about 90 MB](https://img.shields.io/badge/install-about%2090%20MB-1F7A8C?style=flat-square&labelColor=0E1B2A)](#install-size)
 [![Runs offline](https://img.shields.io/badge/runs-offline-1F7A8C?style=flat-square&labelColor=0E1B2A)](#offline-and-privacy)
 [![Free to self-host in your company](https://img.shields.io/badge/licence-free%20to%20self--host-E0A100?style=flat-square&labelColor=0E1B2A)](#licence)
 
-**[Model card and accuracy](https://huggingface.co/fugu-ai/fugu-ocr) · [Weights](https://huggingface.co/fugu-ai/fugu-ocr/tree/main/weights) · [API description](src/fugu_ocr/openapi.yaml) · [Agent skill](skills/fugu-ocr/SKILL.md)**
+**[Model card and accuracy](https://huggingface.co/fugu-ai/fugu-ocr) · [Weights](https://huggingface.co/fugu-ai/fugu-ocr/tree/main/weights) · [API description](https://github.com/fugu-ai/fugu-ocr/blob/main/src/fugu_ocr/openapi.yaml) · [Agent skill](https://github.com/fugu-ai/fugu-ocr/blob/main/skills/fugu-ocr/SKILL.md)**
 
 [Quickstart](#quickstart) · [What you get](#what-you-get) · [Two readers](#two-readers) · [Run it your way](#run-it-your-way) · [Limits](#what-it-does-not-do) · [Licence](#licence)
 
@@ -22,9 +22,9 @@ uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo
 
 <div align="center">
 
-<img alt="A scanned income statement with a box around every piece of text that was read from the picture, beside the command's output: each table row on one line, and the JSON record of one figure with its box." src="docs/assets/showcase.png" width="100%">
+<img alt="A scanned income statement with a box around every piece of text that was read from the picture, beside the command's output: each table row on one line, and the JSON record of one figure with its box." src="https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/showcase.png" width="100%">
 
-<sub>Real OCR output on <a href="docs/assets/scan.pdf">an image-only scan</a> of a sample statement (an invented company; the file holds no text). First run, measured in a clean Linux container: about 90 MB downloaded, a result in 4 to 6 seconds.</sub>
+<sub>Real OCR output on <a href="https://raw.githubusercontent.com/fugu-ai/fugu-ocr/main/docs/assets/scan.pdf">an image-only scan</a> of a sample statement (an invented company; the file holds no text). First run, measured in a clean Linux container: about 90 MB downloaded, a result in 4 to 6 seconds.</sub>
 
 </div>
 
@@ -112,8 +112,8 @@ can put a figure in the wrong field on tables with empty or merged cells; check 
 | Local HTTP service | `fugu-ocr serve` | Many documents; models stay loaded |
 | Docker | `docker build -t fugu-ocr .` | The same service in a container |
 | Modal | `modal deploy deploy/modal_app.py` | A GPU endpoint in your own Modal account |
-| Hugging Face | [`deploy/hf_endpoint`](deploy/hf_endpoint), [`deploy/hf_space`](deploy/hf_space) | An Inference Endpoint or a demo Space in your account |
-| Coding agents | [`skills/fugu-ocr`](skills/fugu-ocr/SKILL.md) | Letting an agent read PDFs with it |
+| Hugging Face | [`deploy/hf_endpoint`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_endpoint), [`deploy/hf_space`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_space) | An Inference Endpoint or a demo Space in your account |
+| Coding agents | [`skills/fugu-ocr`](https://github.com/fugu-ai/fugu-ocr/blob/main/skills/fugu-ocr/SKILL.md) | Letting an agent read PDFs with it |
 
 <details>
 <summary><b>Python</b></summary>
@@ -156,7 +156,7 @@ Authorization: Bearer <token> on the /v1 calls, when the service was started wit
 Each page is the record `fugu-ocr <pdf> --json` writes: `page`, `text`, `lines` (text, confidence, box in PDF points from
 the top-left corner) and, from the full reader, `chars`. The reader and its options are fixed when the service starts
 (`fugu-ocr serve --quick`, or `fugu-ocr serve --reader full` with the extra). Bodies over 50 MB are refused (`--max-mb`), and results, with their PDFs and page pictures, are
-kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](src/fugu_ocr/openapi.yaml).
+kept for 24 hours (`--keep-hours`). The full description is in [`openapi.yaml`](https://github.com/fugu-ai/fugu-ocr/blob/main/src/fugu_ocr/openapi.yaml).
 
 On a CUDA GPU the service compiles the reader when it starts (a minute or two), and its output can then differ slightly
 from the single command's; `fugu-ocr serve --no-compile` gives the same bytes.
@@ -236,10 +236,10 @@ modal secret create fugu-ocr-token FUGU_OCR_TOKEN=<a long random string>
 modal deploy deploy/modal_app.py
 ```
 
-One GPU container with the same HTTP API. See the notes at the top of [`deploy/modal_app.py`](deploy/modal_app.py).
+One GPU container with the same HTTP API. See the notes at the top of [`deploy/modal_app.py`](https://github.com/fugu-ai/fugu-ocr/blob/main/deploy/modal_app.py).
 
-- [`deploy/hf_endpoint/`](deploy/hf_endpoint): a custom handler for Inference Endpoints. Send `{"inputs": "<PDF as base64>"}`, get the pages back.
-- [`deploy/hf_space/`](deploy/hf_space): a small Gradio demo of the quick path for a CPU Space (base package, no PyTorch).
+- [`deploy/hf_endpoint/`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_endpoint): a custom handler for Inference Endpoints. Send `{"inputs": "<PDF as base64>"}`, get the pages back.
+- [`deploy/hf_space/`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_space): a small Gradio demo of the quick path for a CPU Space (base package, no PyTorch).
 
 The Modal and Hugging Face files are provided as starting points and have not been run against those services by us yet.
 
@@ -282,7 +282,7 @@ The Docker GPU image and the Modal app below already use the CUDA build. On macO
 ## Licence
 
 You may run Fugu OCR inside your own organisation, for commercial work too, or for non-commercial purposes
-(PolyForm Internal Use 1.0.0 or PolyForm Noncommercial 1.0.0, at your choice; see [LICENSE.md](LICENSE.md)).
+(PolyForm Internal Use 1.0.0 or PolyForm Noncommercial 1.0.0, at your choice; see [LICENSE.md](https://github.com/fugu-ai/fugu-ocr/blob/main/LICENSE.md)).
 You may not offer it to others as a hosted service or redistribute it; demos published by Fugu AI are the exception.
 
 ## Development
