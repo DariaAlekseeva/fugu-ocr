@@ -150,12 +150,22 @@ def chart_table(record):
     return rows, "\n\n".join(notes)
 
 
+def resolve(upload):
+    """-> (path, shipped). An example is read from the copy shipped with the Space: Gradio's own copy in its cache is
+    swept away by delete_cache after ten minutes, and every later click on that example would find nothing.
+    A visitor's file that merely has an example's name is theirs (its bytes differ)."""
+    p = Path(upload)
+    if p.name in EXAMPLES and (not p.exists() or hashlib.sha256(p.read_bytes()).digest() in SHIPPED):
+        return HERE / "examples" / p.name, True
+    return p, False
+
+
 def take(upload, kept):
     """The uploaded file's bytes; the file itself is deleted (Gradio's shared copies of the examples are not).
     kept = (path, bytes) of this visitor's last file, held in memory so that it can be read again in the other mode."""
     if not upload:
         raise gr.Error("Choose a PDF, PNG or JPEG first.")
-    upload = Path(upload)
+    upload, shipped = resolve(upload)
     if not upload.exists():
         if kept and kept[0] == str(upload):
             return kept[1]
@@ -165,7 +175,7 @@ def take(upload, kept):
             raise gr.Error(f"This file is larger than {MAX_MB} MB.")
         return upload.read_bytes()
     finally:
-        if hashlib.sha256(upload.read_bytes()).digest() not in SHIPPED:
+        if not shipped:
             upload.unlink()
             try:
                 upload.parent.rmdir()
@@ -224,7 +234,7 @@ def preview(upload):
     if not upload:
         return "", "", "", *cleared
     try:
-        data = Path(upload).read_bytes()
+        data = resolve(upload)[0].read_bytes()
         if data.startswith(b"%PDF"):
             doc = pdfium.PdfDocument(data)
             total, first = len(doc), doc[0]
