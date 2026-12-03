@@ -14,9 +14,13 @@
 
 [Quickstart](#quickstart) · [What you get](#what-you-get) · [Two readers](#two-readers) · [Run it your way](#run-it-your-way) · [Limits](#what-it-does-not-do) · [Licence](#licence)
 
-<code>uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo</code>
+</div>
 
-<br><br>
+```bash
+uvx --from git+https://github.com/fugu-ai/fugu-ocr fugu-ocr demo
+```
+
+<div align="center">
 
 <img alt="A scanned income statement with a box around every piece of text that was read from the picture, beside the command's output: each table row on one line, and the JSON record of one figure with its box." src="docs/assets/showcase.png" width="100%">
 
