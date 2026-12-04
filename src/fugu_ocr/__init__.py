@@ -1,5 +1,5 @@
 """Fugu OCR: a command line, a Python function and a small HTTP service around the Fugu OCR reader."""
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
 
 def read(path, reader="auto", **options):
