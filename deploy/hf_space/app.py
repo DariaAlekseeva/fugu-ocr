@@ -127,7 +127,8 @@ def run_full(pdf, with_charts):
         raise gr.Error("The full reader could not read this file. Try Auto, which runs on the CPU.")
     except ZeroGPUException as exc:  # no GPU for this request: quota used up, queue too long, ...
         why = str(exc).strip().rstrip(".")
-        raise gr.Error(f"No GPU for this request: {why}. Auto and OCR only run on the CPU and need no GPU quota.",
+        raise gr.Error(f"No GPU for this request: {why}. Auto and OCR only run on the CPU and need no GPU quota. "
+                       "Signed-in Hugging Face users get more GPU time.",
                        title="GPU not available", print_exception=False)
     except Exception:
         traceback.print_exc()
