@@ -105,13 +105,16 @@ except ImportError:  # an older or newer spaces package: every failure is then r
 @spaces.GPU(duration=GPU_SECONDS)
 def read_on_gpu(pdf):
     """The first MAX_PAGES pages of the PDF at path pdf, read by the full reader: the records `--json --layout` writes."""
+    started = time.monotonic()
     with ONE_AT_A_TIME, inside(READER_DIR):
         state = READER._S
         state["doc"] = pdfium.PdfDocument(pdf)
         try:
-            return [json.loads(READER.page(i)[-1]) for i in range(min(len(state["doc"]), MAX_PAGES))]
+            records = [json.loads(READER.page(i)[-1]) for i in range(min(len(state["doc"]), MAX_PAGES))]
         finally:
             state.pop("doc").close()
+    print(f"full reader: {len(records)} page(s) in {time.monotonic() - started:.1f} s on {DEVICE}", file=sys.stderr)
+    return records
 
 
 def run_full(pdf, with_charts):
@@ -123,8 +126,9 @@ def run_full(pdf, with_charts):
         print(exc.detail.get("traceback", exc), file=sys.stderr)
         raise gr.Error("The full reader could not read this file. Try Auto, which runs on the CPU.")
     except ZeroGPUException as exc:  # no GPU for this request: quota used up, queue too long, ...
-        raise gr.Error(f"No GPU for this request: {exc} Auto and OCR only run on the CPU and need no GPU quota.",
-                       title="GPU not available")
+        why = str(exc).strip().rstrip(".")
+        raise gr.Error(f"No GPU for this request: {why}. Auto and OCR only run on the CPU and need no GPU quota.",
+                       title="GPU not available", print_exception=False)
     except Exception:
         traceback.print_exc()
         raise gr.Error("The full reader could not read this file. Try Auto, which runs on the CPU.")
@@ -195,9 +199,10 @@ def draw_page(picture, record, scale):
         box = [v * scale for v in block["box"]]
         box = [box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3]
         draw.rectangle(box, outline=BLOCK + "AA", width=max(1, width - 1))
-        tx0, ty0, tx1, ty1 = draw.textbbox((box[0] + 3, box[1] + 1), block["label"], font=small)
-        draw.rectangle([box[0], box[1], tx1 + 3, ty1 + 1], fill=BLOCK + "CC")
-        draw.text((box[0] + 3, box[1] + 1), block["label"], fill="white", font=small)
+        tx0, ty0, tx1, ty1 = draw.textbbox((0, 0), block["label"], font=small)
+        x, y = box[0], max(0, box[1] - (ty1 + 2))  # the label above the block, so that it hides none of its text
+        draw.rectangle([x, y, x + tx1 + 6, y + ty1 + 2], fill=BLOCK + "CC")
+        draw.text((x + 3, y + 1), block["label"], fill="white", font=small)
     for chart in shown(record.get("charts", [])):
         box = [v * scale for v in chart["region"]]
         if "refused" in chart:
