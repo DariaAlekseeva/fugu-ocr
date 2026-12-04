@@ -273,7 +273,7 @@ modal deploy deploy/modal_app.py
 One GPU container with the same HTTP API. See the notes at the top of [`deploy/modal_app.py`](https://github.com/fugu-ai/fugu-ocr/blob/main/deploy/modal_app.py).
 
 - [`deploy/hf_endpoint/`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_endpoint): a custom handler for Inference Endpoints. Send `{"inputs": "<PDF as base64>"}`, get the pages back.
-- [`deploy/hf_space/`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_space): a small Gradio demo of the quick path for a CPU Space (base package, no PyTorch).
+- [`deploy/hf_space/`](https://github.com/fugu-ai/fugu-ocr/tree/main/deploy/hf_space): a Gradio demo: the quick path on the CPU, and the full reader with layout and Markdown on ZeroGPU.
 
 The Modal and Hugging Face files are provided as starting points and have not been run against those services by us yet.
 
