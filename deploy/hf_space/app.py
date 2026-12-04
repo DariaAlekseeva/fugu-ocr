@@ -1,14 +1,21 @@
-"""Fugu OCR on a Hugging Face Space (CPU): the small reader on the first pages of a PDF or a picture.
+"""Fugu OCR on a Hugging Face Space: the small reader on the CPU, the full reader on ZeroGPU, on the first pages of a
+PDF or a picture.
 
-Each request runs the fugu-ocr command in a process of its own, in a temporary folder that is removed when the request
-ends, together with the uploaded file. Nothing is written to disk to keep, and nothing is shared between visitors; a
-visitor's last file stays in that visitor's session memory only, so that it can be read again in the other mode.
+Auto and OCR only run the fugu-ocr command in a process of its own. The full reader runs in this process: its models
+are loaded once, when the Space starts, and only the reading runs in the @spaces.GPU function (ZeroGPU attaches a GPU
+to that function alone, in a forked process; whether a subprocess started there sees the GPU is not documented).
+Each request works in a temporary folder that is removed when the request ends, together with the uploaded file.
+Nothing is written to disk to keep, and nothing is shared between visitors; a visitor's last file stays in that
+visitor's session memory only, so that it can be read again in another mode.
 """
-import base64, hashlib, io, json, os, subprocess, sys, tempfile, time
+import spaces  # first: on ZeroGPU it must be imported before torch (which the full reader imports)
+
+import base64, contextlib, hashlib, io, json, os, subprocess, sys, tempfile, threading, time, traceback
 from pathlib import Path
 
 import gradio as gr
 import pypdfium2 as pdfium
+from fugu_ocr import charts, markdown, weights
 from fugu_ocr.server import picture_to_pdf
 from PIL import Image, ImageDraw, ImageFont
 
@@ -36,19 +43,109 @@ def cpus():
 
 AT_ONCE = 3 if cpus() >= 8 else 1       # free hardware (2 cores): one document at a time; CPU Upgrade (8 cores): three, 2 threads each
 CLI = [sys.executable, "-c", "import sys; from fugu_ocr.cli import main; sys.exit(main())"]
-MODES = ["Auto", "OCR only"]  # Auto = fugu-ocr quick: the small reader, and the PDF's own text where it checks out
-PDF_TEXT, PIXELS, CHART, REFUSED = "#1F7A8C", "#E07A1F", "#0E1B2A", "#C0392B"
+CPU_ONLY = {**os.environ, "FUGU_OCR_GPU": "none"}  # Auto and OCR only stay on the CPU even with PyTorch and a GPU here
+FULL = "Full reader (GPU)"
+MODES = ["Auto", "OCR only", FULL]  # Auto = fugu-ocr quick: the small reader, and the PDF's own text where it checks out
+GPU_SECONDS = 30  # asked of ZeroGPU per document: 5 pages take a few seconds; visitors have 2 (anonymous) or 5 minutes a day
+PDF_TEXT, PIXELS, CHART, REFUSED, BLOCK = "#1F7A8C", "#E07A1F", "#0E1B2A", "#C0392B", "#7B61FF"
 WIDTH = 1400  # page pictures are drawn this wide at most, in pixels
 THUMB = 110   # and the small pictures of the pages, before reading
 
-subprocess.run(CLI + ["weights", "--reader", "small"], capture_output=True)  # fetch the weights once, at start
+subprocess.run(CLI + ["weights", "--reader", "small"], capture_output=True, env=CPU_ONLY)  # fetch the weights once, at start
 
 
-def run_reader(pdf, mode, charts, out):
-    pages = ["--pages", f"1-{MAX_PAGES}", "--threads", "2", "--json", out] + (["--charts"] if charts else [])
-    args = ["quick", pdf] if mode == "Auto" else [pdf, "--reader", "small"]  # the small reader alone: no text layer
+@contextlib.contextmanager
+def inside(folder):
+    """The reader finds its weights as weights/... from the working directory: work from its folder for a while."""
+    saved = os.getcwd()
+    os.chdir(folder)
     try:
-        done = subprocess.run(CLI + args + pages, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300)
+        yield
+    finally:
+        os.chdir(saved)
+
+
+def load_full_reader():
+    """The full reader with its layout model, loaded once, in this process, the way its own command loads it.
+    On ZeroGPU the models go to "cuda" here, at the module's start, as ZeroGPU asks; elsewhere to this machine's GPU,
+    or the CPU (FUGU_OCR_GPU=none keeps it there). -> (the reader module, its folder, the device)."""
+    import torch
+    off = os.environ.get("FUGU_OCR_GPU", "").lower() == "none"
+    device = ("cpu" if off else "cuda" if torch.cuda.is_available()
+              else "mps" if torch.backends.mps.is_available() else "cpu")
+    args = ["--reader", "line", "--layout", "--device", device]
+    folder = weights.run_dir(weights.needed(args))
+    sys.path.append(str(folder))
+    with inside(folder):
+        import read_pdf, layout_n2
+        args = ["document.pdf", *args]
+        engine = read_pdf.cpu_engine(args, device, True)  # as its main() does: ONNX Runtime on a CPU
+        args += ["--cpu-engine", engine] if engine else []
+        read_pdf.setup_models(args, chars=True)  # chars: the records' "lines" and "blocks", as with --json
+        read_pdf._S["net"].get()  # the cell reader, which the layout step uses: now, not in every GPU call
+        layout_n2.load(os.path.abspath(os.path.join("weights", "layout_n2.pt")))
+    return read_pdf, folder, device
+
+
+try:
+    READER, READER_DIR, DEVICE = load_full_reader()
+    FULL_ERROR = None
+except BaseException as exc:  # a failed download or load must not take Auto and OCR only down
+    traceback.print_exc()
+    READER = READER_DIR = DEVICE = None
+    FULL_ERROR = f"{type(exc).__name__}: {exc}"
+ONE_AT_A_TIME = threading.Lock()  # the reader keeps its document in a module global; on ZeroGPU each call is a process of its own
+
+try:
+    from spaces.zero.errors import ZeroGPUException, ZeroGPUTaskException
+except ImportError:  # an older or newer spaces package: every failure is then reported as the reader's
+    ZeroGPUException = ZeroGPUTaskException = type("NoSuchError", (Exception,), {})
+
+
+@spaces.GPU(duration=GPU_SECONDS)
+def read_on_gpu(pdf):
+    """The first MAX_PAGES pages of the PDF at path pdf, read by the full reader: the records `--json --layout` writes."""
+    with ONE_AT_A_TIME, inside(READER_DIR):
+        state = READER._S
+        state["doc"] = pdfium.PdfDocument(pdf)
+        try:
+            return [json.loads(READER.page(i)[-1]) for i in range(min(len(state["doc"]), MAX_PAGES))]
+        finally:
+            state.pop("doc").close()
+
+
+def run_full(pdf, with_charts):
+    if FULL_ERROR:
+        raise gr.Error(f"The full reader could not be loaded on this Space ({FULL_ERROR}). Auto and OCR only still work.")
+    try:
+        records = read_on_gpu(pdf)
+    except ZeroGPUTaskException as exc:  # the reader itself failed
+        print(exc.detail.get("traceback", exc), file=sys.stderr)
+        raise gr.Error("The full reader could not read this file. Try Auto, which runs on the CPU.")
+    except ZeroGPUException as exc:  # no GPU for this request: quota used up, queue too long, ...
+        raise gr.Error(f"No GPU for this request: {exc} Auto and OCR only run on the CPU and need no GPU quota.",
+                       title="GPU not available")
+    except Exception:
+        traceback.print_exc()
+        raise gr.Error("The full reader could not read this file. Try Auto, which runs on the CPU.")
+    if with_charts:  # as --charts does: read from the PDF's drawing, on the CPU, after the GPU is released
+        try:
+            found = charts.read(pdf, [r["page"] for r in records])
+            for r in records:
+                r["charts"] = found.get(r["page"], [])
+        except Exception:
+            traceback.print_exc()
+    return records
+
+
+def run_reader(pdf, mode, with_charts, out):
+    if mode == FULL:
+        return run_full(pdf, with_charts)
+    pages = ["--pages", f"1-{MAX_PAGES}", "--threads", "2", "--json", out] + (["--charts"] if with_charts else [])
+    args = ["quick", pdf] if mode == "Auto" else [pdf, "--reader", "small", "--device", "cpu"]  # the small reader alone: no text layer
+    try:
+        done = subprocess.run(CLI + args + pages, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300,
+                              env=CPU_ONLY)
     except subprocess.TimeoutExpired:
         raise gr.Error("Reading took too long and was stopped. Try a shorter document.")
     if done.returncode or not os.path.exists(out):
@@ -59,6 +156,8 @@ def run_reader(pdf, mode, charts, out):
 
 
 def how(record, mode, is_pdf):
+    if mode == FULL:
+        return f"read by the full reader ({'GPU' if DEVICE in ('cuda', 'mps') else 'CPU'}), with layout"
     path = record.get("path") or "ocr"
     if not is_pdf:
         return "picture read by OCR"
@@ -91,6 +190,14 @@ def draw_page(picture, record, scale):
         box = [v * scale for v in line["box"]]
         draw.rectangle(box, outline=colour, fill=colour + "22", width=width)
     font = ImageFont.load_default(size=max(14, picture.width // 60))
+    small = ImageFont.load_default(size=max(11, picture.width // 90))
+    for block in record.get("blocks", []):  # the layout model's blocks (full reader): light, with their label
+        box = [v * scale for v in block["box"]]
+        box = [box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3]
+        draw.rectangle(box, outline=BLOCK + "AA", width=max(1, width - 1))
+        tx0, ty0, tx1, ty1 = draw.textbbox((box[0] + 3, box[1] + 1), block["label"], font=small)
+        draw.rectangle([box[0], box[1], tx1 + 3, ty1 + 1], fill=BLOCK + "CC")
+        draw.text((box[0] + 3, box[1] + 1), block["label"], fill="white", font=small)
     for chart in shown(record.get("charts", [])):
         box = [v * scale for v in chart["region"]]
         if "refused" in chart:
@@ -210,11 +317,12 @@ def read_document(upload, mode, kept, progress=gr.Progress()):
         for record in records:
             page = doc[record["page"] - 1]
             scale = min(3.0, WIDTH / page.get_width())
-            pages.append((draw_page(page.render(scale=scale).to_pil(), record, scale), record))
+            text = markdown.page(record) if mode == FULL else NO_MARKDOWN
+            pages.append((draw_page(page.render(scale=scale).to_pil(), record, scale), record, text))
         doc.close()
     seconds = time.monotonic() - started
     ways = {}
-    for _, record in pages:
+    for _, record, _ in pages:
         ways.setdefault(how(record, mode, is_pdf), []).append(str(record["page"]))
     summary = (f"**{len(pages)} page{'s' * (len(pages) != 1)} read in {seconds:.1f} s** ({mode}). "
                + "; ".join(f"{'pages' if len(p) > 1 else 'page'} {', '.join(p)}: {w}" for w, p in ways.items()) + ".")
@@ -230,7 +338,7 @@ def read_example(upload, mode, progress=gr.Progress()):
 
 def preview(upload):
     """The chosen file before reading: its first page large, and small pictures of the pages that will be read."""
-    cleared = ([], gr.Slider(visible=False), "", None, [], "")  # pages, slider, text, JSON, chart rows, notes
+    cleared = ([], gr.Slider(visible=False), "", None, [], "", "")  # pages, slider, text, JSON, chart rows, notes, Markdown
     if not upload:
         return "", "", "", *cleared
     try:
@@ -261,12 +369,16 @@ def pick(pages, evt: gr.EventData):
     return gr.Slider(value=n) if pages and n and n <= len(pages) else gr.skip()
 
 
+NO_MARKDOWN = (f"Markdown (headings, paragraphs, tables) comes from the full reader's layout step: choose **{FULL}** "
+               "and press **Read**.")
+
+
 def show(pages, n):
     if not pages:
-        return "", "", None, [], ""
-    picture, record = pages[int(n) - 1]
+        return "", "", None, [], "", ""
+    picture, record, text = pages[int(n) - 1]
     rows, notes = chart_table(record)
-    return as_html(picture), record["text"], record, rows, notes
+    return as_html(picture), record["text"], record, rows, notes, text
 
 
 def as_data_url(picture):
@@ -307,14 +419,16 @@ PICK_PAGE = """element.addEventListener('click', (e) => {
 HEADER = f"""<div class="banner">
 <h1>Fugu OCR</h1>
 <p>OCR for PDFs and scans, built for financial documents: every figure comes back with its place on the page.</p>
-<p>This demo runs the <b>small reader on a CPU</b>. The full reader, for scans and exact figures, runs on a GPU: see GitHub.</p>
+<p><b>Auto</b> and <b>OCR only</b> run the small reader on a CPU. <b>Full reader (GPU)</b>, for scans and photos,
+adds the layout step and Markdown; it runs on a shared GPU (Hugging Face ZeroGPU), which counts against your daily GPU quota.</p>
 <p><a href="https://github.com/fugu-ai/fugu-ocr" target="_blank">GitHub</a> · <a href="https://huggingface.co/fugu-ai/fugu-ocr" target="_blank">Model</a> · <code>pip install fugu-ocr</code> · A hosted service is coming soon.</p>
 <p>Files are processed for this request only and are not stored. The first {MAX_PAGES} pages are read; {MAX_MB} MB at most.</p>
 </div>"""
 LEGEND = f"""<div class="legend"><span><i style="background:{PDF_TEXT}"></i>text from the PDF</span>
 <span><i style="background:{PIXELS}"></i>read from the pixels (OCR)</span>
 <span><i style="border:2px solid {CHART}; background:#fff"></i>chart read</span>
-<span><i style="border:2px dashed {REFUSED}; background:#fff"></i>chart found, not read</span></div>"""
+<span><i style="border:2px dashed {REFUSED}; background:#fff"></i>chart found, not read</span>
+<span><i style="border:2px solid {BLOCK}; background:#fff"></i>layout block (full reader)</span></div>"""
 
 with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
     pages, kept = gr.State([]), gr.State(None)
@@ -324,7 +438,8 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
             upload = gr.File(label="PDF, PNG or JPEG", file_types=[".pdf", ".png", ".jpg", ".jpeg"], type="filepath")
             mode = gr.Radio(MODES, value="Auto", label="Mode",
                             info="Auto: the PDF's own text where a spot check agrees with the pixels; OCR for pictures "
-                                 "and pages without text. OCR only: every page read from its picture.")
+                                 "and pages without text. OCR only: every page read from its picture. Full reader (GPU): "
+                                 "every page read by the full reader, with layout and Markdown; uses your GPU quota.")
             go = gr.Button("Read", variant="primary")
         with gr.Column(scale=2):
             summary = gr.Markdown()
@@ -335,13 +450,15 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
             with gr.Tabs():
                 with gr.Tab("Text"):
                     text = gr.Textbox(show_label=False, lines=18, max_lines=2000, buttons=["copy"], interactive=False)       # grows with the text: some browsers will not scroll a disabled text box
+                with gr.Tab("Markdown"):
+                    md = gr.Markdown(latex_delimiters=[])  # $ in amounts is not mathematics
                 with gr.Tab("JSON"):
                     record = gr.JSON(show_label=False)
                 with gr.Tab("Charts (beta)"):
                     table = gr.Dataframe(headers=["#", "label", "value", "printed", "measured", "agrees"],
                                          interactive=False)
                     notes = gr.Markdown()
-    outputs = [picture, text, record, table, notes]
+    outputs = [picture, text, record, table, notes, md]
     with left:  # the examples run as soon as they are clicked, so that Read never meets a file still loading
         gr.Examples([[str(HERE / "examples" / f), "Auto"] for f in EXAMPLES], inputs=[upload, mode],
                     outputs=[pages, kept, summary, page_no, *outputs], fn=read_example, run_on_click=True,
@@ -350,7 +467,7 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
         gr.Markdown("Charts (beta) are read from PDFs' own drawings. The examples' sources and licences are in "
                     "`examples/SOURCES.md`.")
     go.click(read_document, [upload, mode, kept], [pages, kept, summary, page_no, *outputs], api_visibility="private")
-    upload.change(preview, upload, [picture, thumbs, summary, pages, page_no, text, record, table, notes],
+    upload.change(preview, upload, [picture, thumbs, summary, pages, page_no, text, record, table, notes, md],
                   queue=False, show_progress="hidden", api_visibility="private")
     thumbs.click(pick, pages, page_no, queue=False, show_progress="hidden", api_visibility="private")
     page_no.change(show, [pages, page_no], outputs, api_visibility="private")
