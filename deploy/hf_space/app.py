@@ -334,7 +334,7 @@ with gr.Blocks(title="Fugu OCR", delete_cache=(300, 600)) as demo:
             gr.HTML(LEGEND)
             with gr.Tabs():
                 with gr.Tab("Text"):
-                    text = gr.Textbox(show_label=False, lines=18, max_lines=40, buttons=["copy"], interactive=False)
+                    text = gr.Textbox(show_label=False, lines=18, max_lines=2000, buttons=["copy"], interactive=False)       # grows with the text: some browsers will not scroll a disabled text box
                 with gr.Tab("JSON"):
                     record = gr.JSON(show_label=False)
                 with gr.Tab("Charts (beta)"):
